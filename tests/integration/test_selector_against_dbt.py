@@ -2851,3 +2851,34 @@ def test_random_gating_layouts_never_emit_a_cycle(tmp_path, seed):
 
     for bundle_tests in (False, True):
         _assert_acyclic(manifest, bundle_tests)
+
+
+@pytest.mark.parametrize("bundle_tests", [False, True], ids=["per-test", "bundled"])
+def test_generic_tests_whose_generated_file_differs_from_their_yaml_select_exactly_one_node(tmp_path, bundle_tests):
+    """
+    A generic test is declared in a YAML file but backed by a generated `<name>.sql`, hashed when the name is
+    long. dbt 1.x matches `file:` against the YAML and dbt v2 against the generated file, so the selector must
+    not carry a `file:` term. This layout has both a short and a hashed generated file name.
+    """
+    _write_project(tmp_path, {"marts/customers.sql": MODEL_SQL})
+    values = ", ".join(f"value_number_{index}" for index in range(8))
+    (tmp_path / "models" / "marts" / "customers.yml").write_text(
+        "models:\n"
+        "  - name: customers\n"
+        "    columns:\n"
+        "      - name: id\n"
+        "        data_tests:\n"
+        "          - not_null\n"
+        "          - unique\n"
+        f"          - accepted_values: {{values: [{values}]}}\n",
+        encoding="utf-8",
+    )
+    manifest = _parse(tmp_path)
+    generic = [n for n in manifest["nodes"].values() if n["resource_type"] == "test" and n.get("test_metadata")]
+    assert len(generic) == 3
+    assert any(os.path.basename(n["path"]) != f"{n['name']}.sql" for n in generic), "no hashed generated file name"
+    assert all(os.path.basename(n["path"]) != os.path.basename(n["original_file_path"]) for n in generic)
+
+    for task in create_dbt_factory(bundle_tests=bundle_tests).create_tasks(manifest):
+        assert "file:customers.yml" not in " ".join(task["dbt_task"]["commands"])
+    _assert_each_task_selects_its_own_node(tmp_path, manifest, bundle_tests)

@@ -454,8 +454,12 @@ AND), so that exactly one resource matches:
 
 ```
 dbt run  --select fqn:my_project.sql_model1.zzz_game_details,package:my_project,file:zzz_game_details.sql,resource_type:model
-dbt test --select fqn:my_project.models.sql_model1.unique_zzz_game_details_game_id,package:my_project,file:schemas.yml,resource_type:test,test_name:unique
+dbt test --select fqn:my_project.models.sql_model1.unique_zzz_game_details_game_id,package:my_project,resource_type:test,test_name:unique
 ```
+
+A generic test (`unique`, `not_null`, ...) has no `file:` term: it is declared in a YAML file but backed by a
+generated `<name>.sql`, and dbt 1.x matches `file:` against the YAML while dbt v2 matches the generated file, so
+no `file:` value selects it on both.
 
 The `file:` term is included only when the manifest path has the same base name under POSIX and
 Windows semantics. Manifest JSON does not record which platform produced paths containing a

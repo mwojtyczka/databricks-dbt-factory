@@ -166,6 +166,8 @@ class DbtFactory:
 
             <fqn>,package:<package>,file:<file name>[,test_name:<generic test>]
 
+        A generic test carries no `file:` term: dbt 1.x and dbt v2 match it against different files.
+
         No term is exact alone, which is why they are combined rather than chosen between:
 
         * the **fqn** is matched as a positional path *prefix*, so it also selects nodes nested
@@ -244,7 +246,15 @@ class DbtFactory:
         if cls._is_usable_component(package):
             terms.append(f"package:{package}")
 
-        file_name = cls._base_file_name(node_info.get("original_file_path") or "")
+        # A generic test is declared in a YAML file but backed by a generated `<name>.sql` (hashed when the
+        # name is long), and dbt matches `file:` against different ones: dbt 1.x the declaring YAML
+        # (`original_file_path`), dbt v2 the generated file (`path`). No `file:` value selects it on both,
+        # so a generic test is addressed by its fqn, package, resource type and test type alone. Every other
+        # node's `path` and `original_file_path` share a base name. Verified with `dbt ls` on dbt 1.12.8 and
+        # dbt v2 2.0.19 (`tests/integration/test_selector_against_dbt.py`).
+        file_name = (
+            "" if node_info.get("test_metadata") else cls._base_file_name(node_info.get("original_file_path") or "")
+        )
         if cls._is_usable_component(file_name):
             terms.append(f"file:{file_name}")
 

@@ -1,7 +1,7 @@
 import pytest
-from databricks_dbt_factory.DbtFactory import DbtFactory
-from databricks_dbt_factory.DbtTask import DbtTaskOptions
-from databricks_dbt_factory.TaskFactory import (
+from databricks_dbt_factory.dbt_factory import DbtFactory
+from databricks_dbt_factory.dbt_task import DbtTaskOptions
+from databricks_dbt_factory.task_factory import (
     ModelTaskFactory,
     SnapshotTaskFactory,
     SeedTaskFactory,
@@ -44,6 +44,7 @@ def create_dbt_factory(
     task_type: str = "dbt",
     notebook_path: str | None = None,
     bundle_tests: bool = False,
+    dbt_options: str = "--target dev",
 ) -> DbtFactory:
     resolver = DbtDependencyResolver()
     task_options = DbtTaskOptions(
@@ -54,13 +55,11 @@ def create_dbt_factory(
         task_type=task_type,
         notebook_path=notebook_path,
     )
-    dbt_options = "--target dev"
-
     task_factories = {
-        'model': ModelTaskFactory(resolver, task_options, dbt_options),
-        'snapshot': SnapshotTaskFactory(resolver, task_options, dbt_options),
-        'seed': SeedTaskFactory(resolver, task_options, dbt_options),
-        'test': TestTaskFactory(resolver, task_options, dbt_options),
+        "model": ModelTaskFactory(resolver, task_options, dbt_options),
+        "snapshot": SnapshotTaskFactory(resolver, task_options, dbt_options),
+        "seed": SeedTaskFactory(resolver, task_options, dbt_options),
+        "test": TestTaskFactory(resolver, task_options, dbt_options),
     }
 
     return DbtFactory(task_factories, bundle_tests=bundle_tests)

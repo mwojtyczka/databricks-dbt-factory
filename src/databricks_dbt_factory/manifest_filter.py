@@ -19,7 +19,7 @@ run.
 
 import sys
 
-from databricks_dbt_factory.Utils import SELECTABLE_TYPES, unit_test_model
+from databricks_dbt_factory.utils import SELECTABLE_TYPES, unit_test_model
 
 
 class ManifestFilter:
@@ -29,7 +29,7 @@ class ManifestFilter:
         self._selectors = select.split()
         if not self._selectors:
             raise ValueError(
-                f'Empty --select expression {select!r}: expected at least one selector '
+                f"Empty --select expression {select!r}: expected at least one selector "
                 '(e.g. "tag:daily", "+my_model", "path:models/staging").'
             )
 
@@ -40,11 +40,11 @@ class ManifestFilter:
         filtered versions; all other manifest keys are passed through unchanged (the factory
         only reads those three).
         """
-        nodes = manifest.get('nodes', {})
-        sources = manifest.get('sources', {})
-        unit_tests = manifest.get('unit_tests', {})
+        nodes = manifest.get("nodes", {})
+        sources = manifest.get("sources", {})
+        unit_tests = manifest.get("unit_tests", {})
 
-        selectable = {uid: info for uid, info in nodes.items() if info.get('resource_type') in SELECTABLE_TYPES}
+        selectable = {uid: info for uid, info in nodes.items() if info.get("resource_type") in SELECTABLE_TYPES}
         selected = self._select_nodes(selectable, manifest)
 
         if not selected:
@@ -53,8 +53,8 @@ class ManifestFilter:
             # it is silently overwritten with an empty task list. Warn loudly so the mistake is
             # visible, without failing the run.
             print(
-                f'WARNING: --select {" ".join(self._selectors)!r} matched no model/seed/snapshot '
-                'nodes; the generated job will have no tasks.',
+                f"WARNING: --select {' '.join(self._selectors)!r} matched no model/seed/snapshot "
+                "nodes; the generated job will have no tasks.",
                 file=sys.stderr,
             )
 
@@ -74,9 +74,9 @@ class ManifestFilter:
         kept_unit_tests = {uid: info for uid, info in unit_tests.items() if unit_test_model(info) in selected}
 
         filtered = dict(manifest)
-        filtered['nodes'] = kept_nodes
-        filtered['sources'] = kept_sources
-        filtered['unit_tests'] = kept_unit_tests
+        filtered["nodes"] = kept_nodes
+        filtered["sources"] = kept_sources
+        filtered["unit_tests"] = kept_unit_tests
         return filtered
 
     def _keep_node(self, uid: str, info: dict, selected: set[str], surviving_sources: set[str]) -> dict | None:
@@ -90,10 +90,10 @@ class ManifestFilter:
           source-only test whose source belongs to a deselected domain.
         - Any other node type is dropped (the factory does not turn it into a task).
         """
-        resource_type = info.get('resource_type')
+        resource_type = info.get("resource_type")
         if resource_type in SELECTABLE_TYPES:
             return self._prune_deps(info, selected) if uid in selected else None
-        if resource_type == 'test':
+        if resource_type == "test":
             return info if self._refs_within(info, selected, surviving_sources) else None
         return None
 
@@ -105,8 +105,8 @@ class ManifestFilter:
             info = nodes.get(uid)
             if info is None:
                 continue
-            for dep in info.get('depends_on', {}).get('nodes', []):
-                if dep.startswith('source.') and dep in sources:
+            for dep in info.get("depends_on", {}).get("nodes", []):
+                if dep.startswith("source.") and dep in sources:
                     reachable.add(dep)
         return reachable
 
@@ -125,12 +125,12 @@ class ManifestFilter:
         ``@`` operator, which the caller needs to distinguish from ``+`` on both sides because
         ``@x`` walks ancestors of x *and its descendants*, not just x's ancestors.
         """
-        if raw.startswith('@'):
+        if raw.startswith("@"):
             # `@x` selects x, its descendants, and the ancestors of x and those descendants.
             return raw[1:], True, True, True
-        want_ancestors = raw.startswith('+')
+        want_ancestors = raw.startswith("+")
         spec = raw[1:] if want_ancestors else raw
-        want_descendants = spec.endswith('+')
+        want_descendants = spec.endswith("+")
         spec = spec[:-1] if want_descendants else spec
         return spec, want_ancestors, want_descendants, False
 
@@ -142,37 +142,37 @@ class ManifestFilter:
         result = set(matched)
         descendants: set[str] = set()
         if want_descendants:
-            descendants = self._walk(matched, manifest.get('child_map', {}), selectable)
+            descendants = self._walk(matched, manifest.get("child_map", {}), selectable)
             result |= descendants
         if want_ancestors:
             # `@x` walks ancestors of x *and its descendants* (dbt semantics); plain `+x`
             # walks only x's ancestors.
             ancestor_seeds = matched | descendants if is_at else matched
-            result |= self._walk(ancestor_seeds, manifest.get('parent_map', {}), selectable)
+            result |= self._walk(ancestor_seeds, manifest.get("parent_map", {}), selectable)
         return result
 
     @staticmethod
     def _matches(spec: str, info: dict) -> bool:
         """Whether a single (operator-stripped) selector matches a node."""
-        if spec.startswith('tag:'):
-            tag = spec[len('tag:') :]
+        if spec.startswith("tag:"):
+            tag = spec[len("tag:") :]
             # `or []`/`or {}` guard against a manifest node serialized with `"tags": null` or
             # `"config": null`, which `DbtFactory` tolerates the same way.
-            tags = info.get('tags') or []
-            config_tags = (info.get('config') or {}).get('tags') or []
+            tags = info.get("tags") or []
+            config_tags = (info.get("config") or {}).get("tags") or []
             return tag in tags or tag in config_tags
-        if spec.startswith('path:'):
-            path = spec[len('path:') :]
-            node_path = info.get('original_file_path') or info.get('path') or ''
-            return node_path == path or node_path.startswith(path.rstrip('/') + '/')
-        if spec.startswith('fqn:'):
-            spec = spec[len('fqn:') :]
+        if spec.startswith("path:"):
+            path = spec[len("path:") :]
+            node_path = info.get("original_file_path") or info.get("path") or ""
+            return node_path == path or node_path.startswith(path.rstrip("/") + "/")
+        if spec.startswith("fqn:"):
+            spec = spec[len("fqn:") :]
         # Bare selector: match the node name, its full dotted fqn, or an fqn path prefix.
-        fqn = info.get('fqn', [])
-        if spec == info.get('name'):
+        fqn = info.get("fqn", [])
+        if spec == info.get("name"):
             return True
-        dotted = '.'.join(fqn)
-        return spec == dotted or dotted.startswith(spec + '.')
+        dotted = ".".join(fqn)
+        return spec == dotted or dotted.startswith(spec + ".")
 
     @staticmethod
     def _walk(seeds: set[str], adjacency: dict, selectable: dict) -> set[str]:
@@ -195,10 +195,10 @@ class ManifestFilter:
         place; only references to dropped selectable resources are removed so no task gates on
         a node that is no longer generated.
         """
-        deps = info.get('depends_on', {}).get('nodes')
+        deps = info.get("depends_on", {}).get("nodes")
         if not deps:
             return info
-        selectable_prefixes = tuple(t + '.' for t in SELECTABLE_TYPES)
+        selectable_prefixes = tuple(t + "." for t in SELECTABLE_TYPES)
         pruned = []
         for dep in deps:
             if not dep.startswith(selectable_prefixes) or dep in selected:
@@ -206,8 +206,8 @@ class ManifestFilter:
         if pruned == deps:
             return info
         new_info = dict(info)
-        new_info['depends_on'] = dict(info.get('depends_on', {}))
-        new_info['depends_on']['nodes'] = pruned
+        new_info["depends_on"] = dict(info.get("depends_on", {}))
+        new_info["depends_on"]["nodes"] = pruned
         return new_info
 
     @staticmethod
@@ -223,14 +223,14 @@ class ManifestFilter:
         selected subgraph, so a scoped job must not emit it — mirroring dbt, which does not run
         tests unconnected to the selection.
         """
-        selectable_prefixes = tuple(t + '.' for t in SELECTABLE_TYPES)
+        selectable_prefixes = tuple(t + "." for t in SELECTABLE_TYPES)
         has_surviving_ref = False
-        for dep in test_info.get('depends_on', {}).get('nodes', []):
+        for dep in test_info.get("depends_on", {}).get("nodes", []):
             if dep.startswith(selectable_prefixes):
                 if dep not in selected:
                     return False
                 has_surviving_ref = True
-            elif dep.startswith('source.'):
+            elif dep.startswith("source."):
                 if dep not in surviving_sources:
                     return False
                 has_surviving_ref = True

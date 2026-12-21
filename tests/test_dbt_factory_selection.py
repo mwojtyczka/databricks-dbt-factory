@@ -171,6 +171,64 @@ def test_a_test_of_a_deselected_resource_is_not_ordered_after_that_resources_anc
     assert _deps(_task(tasks, "t_b_test")) == set()
 
 
+def test_ordering_survives_a_function_between_two_selected_models(dbt_factory):
+    """
+    `b -> plus_b (a UDF) -> d`: dbt lists `function.*` in its own manifest section, not under `nodes`, and
+    `dbt ls --select +d` selects `b`, the function and `d` (checked on dbt-core 1.12.0). Ordering is read
+    through the function, which gets no task of its own.
+    """
+    nodes = dict([_model("pkg", "b"), _model("pkg", "d", depends_on=["function.pkg.plus_b"])])
+    functions = {"function.pkg.plus_b": {"resource_type": "function", "depends_on": {"nodes": ["model.pkg.b"]}}}
+
+    tasks = dbt_factory.create_tasks(
+        {"nodes": nodes, "functions": functions}, selected_ids=frozenset({"model.pkg.b", "model.pkg.d"})
+    )
+
+    assert _deps(_task(tasks, "d_model")) == {"b_model"}
+
+
+def test_a_disabled_function_is_not_walked_through(dbt_factory):
+    nodes = dict([_model("pkg", "b"), _model("pkg", "d", depends_on=["function.pkg.plus_b"])])
+    functions = {
+        "function.pkg.plus_b": {
+            "resource_type": "function",
+            "config": {"enabled": False},
+            "depends_on": {"nodes": ["model.pkg.b"]},
+        }
+    }
+
+    tasks = dbt_factory.create_tasks(
+        {"nodes": nodes, "functions": functions}, selected_ids=frozenset({"model.pkg.b", "model.pkg.d"})
+    )
+
+    assert _deps(_task(tasks, "d_model")) == set()
+
+
+def test_the_library_refuses_an_id_the_manifest_does_not_hold(dbt_factory):
+    """Validation is the library's, not only the CLI's: a typo next to a valid id must not be dropped silently."""
+    nodes = _chain("a")
+
+    with pytest.raises(ValueError, match=r"model\.pkg\.typo"):
+        dbt_factory.create_tasks({"nodes": nodes}, selected_ids=frozenset({"model.pkg.a", "model.pkg.typo"}))
+
+
+def test_partitioning_refuses_an_id_the_manifest_does_not_hold(dbt_factory):
+    nodes = _chain("a")
+
+    with pytest.raises(ValueError, match=r"model\.pkg\.typo"):
+        dbt_factory.create_partitions(
+            {"nodes": nodes}, ["domain:x"], selected_ids=frozenset({"model.pkg.a", "model.pkg.typo"})
+        )
+
+
+def test_the_library_refuses_a_selected_id_that_is_disabled(dbt_factory):
+    nodes = _chain("a", "b")
+    nodes["model.pkg.b"]["config"] = {"enabled": False}
+
+    with pytest.raises(ValueError, match=r"model\.pkg\.b"):
+        dbt_factory.create_tasks({"nodes": nodes}, selected_ids=frozenset({"model.pkg.a", "model.pkg.b"}))
+
+
 def test_test_gates_are_computed_from_the_full_graph(dbt_factory):
     """
     `a -> b -> c` with a test on `a` and `b` deselected: `c` must still wait for the test on `a`.
@@ -228,7 +286,8 @@ def test_ids_of_resources_without_a_task_are_ignored(dbt_factory):
     nodes = dict([_model("pkg", "a")])
 
     tasks = dbt_factory.create_tasks(
-        {"nodes": nodes}, selected_ids=frozenset({"model.pkg.a", "exposure.pkg.dashboard"})
+        {"nodes": nodes, "exposures": {"exposure.pkg.dashboard": {}}},
+        selected_ids=frozenset({"model.pkg.a", "exposure.pkg.dashboard"}),
     )
 
     assert _keys(tasks) == {"a_model"}
@@ -347,7 +406,7 @@ def test_rewiring_keeps_a_nodes_own_unique_id_and_supplies_one_when_missing():
     nodes = {"model.pkg.a": with_id, "model.pkg.b": without_id}
 
     rewired = DbtFactory._rewire_to_emitted(  # pylint: disable=protected-access
-        nodes, frozenset({"model.pkg.a", "model.pkg.b"})
+        nodes, {}, frozenset({"model.pkg.a", "model.pkg.b"})
     )
 
     assert rewired["model.pkg.a"]["unique_id"] == "model.pkg.a"
@@ -407,7 +466,10 @@ def test_an_empty_selection_is_refused(dbt_factory):
 def test_a_selection_naming_no_resource_the_factory_builds_is_refused(dbt_factory):
     """Only an exposure was selected: the generated job would have no tasks."""
     with pytest.raises(ValueError, match="selects nothing"):
-        dbt_factory.create_tasks({"nodes": _chain("a")}, selected_ids=frozenset({"exposure.pkg.dashboard"}))
+        dbt_factory.create_tasks(
+            {"nodes": _chain("a"), "exposures": {"exposure.pkg.dashboard": {}}},
+            selected_ids=frozenset({"exposure.pkg.dashboard"}),
+        )
 
 
 def test_without_a_selection_every_resource_is_emitted(dbt_factory):

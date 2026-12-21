@@ -375,19 +375,20 @@ For one job per domain, repeat the `dbt ls` and the factory run for each domain,
 
 ### File format
 
-The file is the output of `dbt ls --output json --output-keys unique_id`: one `{"unique_id": "model.shop.orders"}` object per line. A bare unique id per line is also accepted, and blank lines are ignored. Any other line is rejected with its line number. The factory also refuses an empty file, an id that is not in the manifest, and a selection that leaves no task to generate.
+The file is the output of `dbt ls --output json --output-keys unique_id`: one `{"unique_id": "model.shop.orders"}` object per line. Blank lines are ignored. Any other line is rejected with its line number, including a bare name: dbt's default output prints fqns, and an fqn can equal another resource's unique id. The factory also refuses an empty file, an id that is not enabled in the manifest, and a selection that leaves no task to generate. The same checks apply when the library is called with `selected_ids`.
 
 ### What is generated
 
 - Tasks for the listed models, seeds, snapshots, tests and unit tests. Other resources `dbt ls` lists, such as exposures and metrics, are ignored.
 - **Which tests run is dbt's decision.** `dbt ls` applies `--indirect-selection` (eager by default), so a test is listed when any of its resources is selected. Such a test runs after the resources this job builds, against whatever already exists for the others, as `dbt build` would. Use `dbt ls --indirect-selection cautious` to list a test only when all of its resources are selected.
-- **Ordering survives a deselected resource.** A selected resource depends on its nearest *selected* ancestors, so with `a -> b -> c` selected as `a c`, `c` still runs after `a`.
+- **Ordering survives a deselected resource.** A selected resource depends on its nearest *selected* ancestors, so with `a -> b -> c` selected as `a c`, `c` still runs after `a`. This also holds when the deselected resource is a user-defined function.
+- **Known limitation: a test is not ordered through a deselected resource.** A test waits only for the resources it tests that are selected. With `a -> b` and a test of `b`, selected as `a` plus that test, the test does not wait for `a`, whereas `dbt build` would order it after `a`. It runs against whatever already exists for `b`, which matters only when `b` is a view over `a`. This holds in both modes. In bundled mode it also applies to the standalone tests (a singular test, or a cross-model test such as `relationships`): they can run concurrently with selected upstream models of a resource they test but that is not selected.
 - **Selector exactness is checked against the whole manifest.** Each task addresses its resource with a dbt selector that dbt resolves against the whole project at run time, so the factory proves it exact against every resource, selected or not.
 
 ### Combining with other options
 
 - `--split-by-tag` applies to the selected resources only. A tag with no selected resource is an error.
-- `--bundle-tests` refuses a selection that lists a test but not the resource it tests, because the bundled test task runs after that resource's task. This includes selectors that match only tests, such as `test_type:singular`. Per-test mode accepts the same selection.
+- `--bundle-tests` refuses a selection that lists a test but not the resource it tests, because the bundled test task runs after that resource's task. The refusal applies to tests bundled under a model, seed or snapshot. A test with no testable resource or with several, such as a singular test or a `relationships` test, runs as its own task and is accepted without any of its resources. Per-test mode accepts every such selection.
 
 ## Arguments
 

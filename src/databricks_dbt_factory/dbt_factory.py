@@ -6,7 +6,7 @@ from typing import cast
 
 from databricks_dbt_factory.dbt_task import DbtTask
 from databricks_dbt_factory.job_partition import JobPartition, TaskPlacement, partition_tasks
-from databricks_dbt_factory.selection import SelectedAncestry
+from databricks_dbt_factory.selection import SelectedAncestry, is_enabled, validate_selected_ids
 from databricks_dbt_factory.task_factory import TaskFactory, TestTaskFactory
 from databricks_dbt_factory.utils import DYNAMIC_VALUE_REFERENCE, MAX_JOB_TASKS, build_task_key_maps
 
@@ -719,10 +719,15 @@ class DbtFactory:
             the placement of each by task key.
 
         Raises:
-            ValueError: If the selection names nothing the factory builds a task for, or (when bundling)
-                selects the tests of a resource it does not select.
+            ValueError: If the selection lists an id that is not an enabled entry of the manifest, names
+                nothing the factory builds a task for, or (when bundling) selects the tests of a resource
+                it does not select.
         """
+        if selected is not None:
+            validate_selected_ids(selected, dbt_manifest)
         dbt_nodes = self._enabled_only(dbt_manifest.get("nodes", {}))
+        # User-defined functions get no task, but a model can depend on another through one.
+        dbt_functions = self._enabled_only(dbt_manifest.get("functions", {}))
         dbt_sources = self._enabled_only(dbt_manifest.get("sources", {}))
         dbt_unit_tests = self._enabled_only(dbt_manifest.get("unit_tests", {}))
 
@@ -764,7 +769,7 @@ class DbtFactory:
         # Only the dependency edges of the emitted nodes are rewired, through every node that gets no task;
         # gating and exactness keep reading the original graph.
         tasks = self._build_resource_tasks(
-            dbt_nodes if selected is None else self._rewire_to_emitted(dbt_nodes, frozenset(task_keys)),
+            dbt_nodes if selected is None else self._rewire_to_emitted(dbt_nodes, dbt_functions, frozenset(task_keys)),
             bundle,
             task_keys,
             bundled_test_keys,
@@ -854,15 +859,16 @@ class DbtFactory:
                 )
 
     @classmethod
-    def _rewire_to_emitted(cls, dbt_nodes: dict, emitted: frozenset[str]) -> dict:
+    def _rewire_to_emitted(cls, dbt_nodes: dict, dbt_functions: dict, emitted: frozenset[str]) -> dict:
         """
         Returns `dbt_nodes` with each emitted model, seed and snapshot depending on its nearest emitted
         ancestors (see `SelectedAncestry`). Nodes that are deselected, or selected but given no task, are
-        walked through. Tests and unit tests keep their own dependencies: a dependency on a resource this job
+        walked through, and so are user-defined functions, which live outside `nodes` but can sit between two
+        models. Tests and unit tests keep their own dependencies: a dependency on a resource this job
         does not build is dropped when tasks are resolved, as `dbt build` runs a test against whatever exists
         for a resource it does not build.
         """
-        ancestry = SelectedAncestry(dbt_nodes, emitted)
+        ancestry = SelectedAncestry({**dbt_nodes, **dbt_functions}, emitted)
         rewired = dict(dbt_nodes)
         for full_name in emitted:
             info = dbt_nodes.get(full_name)
@@ -907,11 +913,7 @@ class DbtFactory:
         map, the bundling classification and the dependency graph working from one view of the
         manifest. Confirmed against dbt 1.12.0.
         """
-        return {
-            full_name: info
-            for full_name, info in entries.items()
-            if (info.get("config") or {}).get("enabled") is not False
-        }
+        return {full_name: info for full_name, info in entries.items() if is_enabled(info)}
 
     def _node_gets_own_task(self, full_name: str, node_info: dict, bundle: bool, standalone_test_ids: set[str]) -> bool:
         """

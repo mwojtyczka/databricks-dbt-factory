@@ -150,6 +150,27 @@ def test_a_cross_model_test_keeps_only_its_selected_parents_as_dependencies(dbt_
     assert _deps(_task(tasks, "rel_test")) == {"a_model"}
 
 
+def test_a_test_of_a_deselected_resource_is_not_ordered_after_that_resources_ancestors(dbt_factory):
+    """
+    Known limitation: `a -> b` with `b` deselected and a test on `b` selected runs the test unordered against `a`.
+
+    The job does not rebuild `b`, so the test reads whatever `b` already holds. `dbt build` would still order
+    the test after `a` (checked on dbt-core 1.12.0 with duckdb), which matters only when `b` is a view over `a`.
+    Pinned so the gap is recorded rather than looking handled.
+    """
+    nodes = dict(
+        [
+            _model("pkg", "a"),
+            _model("pkg", "b", depends_on=["model.pkg.a"]),
+            _test("pkg", "t_b", ["model.pkg.b"], test_name="not_null"),
+        ]
+    )
+
+    tasks = dbt_factory.create_tasks({"nodes": nodes}, selected_ids=frozenset({"model.pkg.a", "test.pkg.t_b"}))
+
+    assert _deps(_task(tasks, "t_b_test")) == set()
+
+
 def test_test_gates_are_computed_from_the_full_graph(dbt_factory):
     """
     `a -> b -> c` with a test on `a` and `b` deselected: `c` must still wait for the test on `a`.

@@ -53,12 +53,11 @@ def _nodes_selected(command: str) -> list[str]:
 def test_every_generated_selector_selects_exactly_one_node(bundle_tests):
     manifest = json.loads((Path(str(PROJECT_DIR)) / "target" / "manifest.json").read_text(encoding="utf-8"))
 
-    commands = [
-        (task["task_key"], command)
-        for task in create_dbt_factory(bundle_tests=bundle_tests).create_tasks(manifest)
-        for command in task["dbt_task"]["commands"]
-        if command.startswith(("dbt run", "dbt test"))
-    ]
+    commands: list[tuple[str, str]] = []
+    for task in create_dbt_factory(bundle_tests=bundle_tests).create_tasks(manifest):
+        for command in task["dbt_task"]["commands"]:
+            if command.startswith(("dbt run", "dbt test")):
+                commands.append((task["task_key"], command))
     selected = {key: _nodes_selected(command) for key, command in commands}
     # A bundled test task selects one parent's tests, so it may legitimately select several.
     wrong = {

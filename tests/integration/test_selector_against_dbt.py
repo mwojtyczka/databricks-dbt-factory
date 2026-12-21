@@ -2697,6 +2697,7 @@ def test_shipped_runner_injects_manifest_and_resolves_factory_selector(
     [
         pytest.param(None, False, id="missing"),
         pytest.param(b"not a dbt msgpack artifact", True, id="corrupt"),
+        pytest.param(b"\x81", True, id="truncated-map"),
     ],
 )
 def test_shipped_runner_falls_back_to_live_parse_when_manifest_is_unavailable(
@@ -2726,6 +2727,8 @@ def test_shipped_runner_falls_back_to_live_parse_when_manifest_is_unavailable(
     assert namespace["runner"].manifest is None
     assert _runner_result_ids(namespace) == (unique_id,)
     assert (fallback_message in output) is expects_fallback_message
+    if expects_fallback_message:
+        assert output.split(fallback_message, 1)[1].splitlines()[0].strip()
 
 
 def _record_another_dbt_version(serialized: dict) -> None:
@@ -2782,6 +2785,23 @@ def test_shipped_runner_parses_instead_of_injecting_an_artifact_that_does_not_re
     assert _runner_result_ids(namespace) == ("model.probe.new",)
     assert "[dbt-factory] manifest injection unavailable, falling back to dbt parse:" in output
     assert expected_message in output
+
+
+def test_shipped_runner_injects_a_manifest_larger_than_100_mib(tmp_path, monkeypatch):
+    """A matching artifact larger than msgpack's default buffer must still skip the live parse."""
+    mib = 1024 * 1024
+    sql = f"select 1 as id /*{'x' * mib}*/"
+    _write_project(tmp_path, {f"model_{i}.sql": sql for i in range(101)})
+    result = _dbt(tmp_path, "parse", "--quiet", "--no-write-json")
+    assert result.success, result.exception
+    assert (tmp_path / "target" / "partial_parse.msgpack").stat().st_size > 100 * mib
+
+    namespace = _execute_shipped_notebook(
+        monkeypatch, tmp_path, "dbt ls --quiet --no-write-json --select model_0 --output json --output-keys unique_id"
+    )
+
+    assert namespace["runner"].manifest is not None
+    assert _runner_result_ids(namespace) == ("model.probe.model_0",)
 
 
 def test_shipped_runner_injects_a_manifest_built_by_the_installed_dbt(tmp_path, monkeypatch):

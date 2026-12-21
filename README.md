@@ -347,10 +347,53 @@ databricks_dbt_factory  \
   --target dev
 ```
 
+## Scoping a job to a subset of the project
+
+By default the job contains every resource in the manifest. To generate a job for a subset — for example one job per domain in a monorepo — let dbt choose the resources and pass its answer with `--select-file`. dbt resolves the selector, so every selector syntax it supports works (`tag:`, `path:`, the `+` and `@` graph operators, intersections, `--exclude`, `state:`, YAML selectors); the factory never interprets a selector itself.
+
+```commandline
+dbt deps                         # only if the project has packages
+dbt parse --target prod
+dbt ls --select "tag:sales+" --target prod --output json --output-keys unique_id --quiet > selected_sales.json
+
+databricks_dbt_factory \
+  --dbt-manifest-path target/manifest.json \
+  --select-file selected_sales.json \
+  --input-job-spec-path job_template.yaml \
+  --target-job-spec-path jobs/sales_job.yaml \
+  --task-type dbt \
+  --target prod
+```
+
+For one job per domain, repeat the `dbt ls` and the factory run for each domain, with its own `--select` and output files.
+
+### Requirements
+
+- **dbt must run first.** `dbt ls` needs the dbt project and a profile for the target, like `dbt parse`.
+- **Same project state.** Run `dbt parse` and `dbt ls` against the same project, `--target`, `--vars` and packages, and pass the same `--target` and `--vars` to both. A selection made against a different state is only detected when it lists an id that is not in the manifest.
+- **`--quiet` is required.** Without it dbt prints log lines to stdout, and the factory rejects any line that is not an id.
+
+### File format
+
+The file is the output of `dbt ls --output json --output-keys unique_id`: one `{"unique_id": "model.shop.orders"}` object per line. A bare unique id per line is also accepted, and blank lines are ignored. Any other line is rejected with its line number. The factory also refuses an empty file, an id that is not in the manifest, and a selection that leaves no task to generate.
+
+### What is generated
+
+- Tasks for the listed models, seeds, snapshots, tests and unit tests. Other resources `dbt ls` lists, such as exposures and metrics, are ignored.
+- **Which tests run is dbt's decision.** `dbt ls` applies `--indirect-selection` (eager by default), so a test is listed when any of its resources is selected. Such a test runs after the resources this job builds, against whatever already exists for the others, as `dbt build` would. Use `dbt ls --indirect-selection cautious` to list a test only when all of its resources are selected.
+- **Ordering survives a deselected resource.** A selected resource depends on its nearest *selected* ancestors, so with `a -> b -> c` selected as `a c`, `c` still runs after `a`.
+- **Selector exactness is checked against the whole manifest.** Each task addresses its resource with a dbt selector that dbt resolves against the whole project at run time, so the factory proves it exact against every resource, selected or not.
+
+### Combining with other options
+
+- `--split-by-tag` applies to the selected resources only. A tag with no selected resource is an error.
+- `--bundle-tests` refuses a selection that lists a test but not the resource it tests, because the bundled test task runs after that resource's task. This includes selectors that match only tests, such as `test_type:singular`. Per-test mode accepts the same selection.
+
 ## Arguments
 
 - `--new-job-name` (type: str, optional, default: None): Optional job name. If provided, the existing job name in the job spec is updated.
 - `--dbt-manifest-path` (type: str, required): Path to the dbt manifest file.
+- `--select-file` (type: str, optional, default: None): File listing the unique ids that `dbt ls` selected, to scope the generated tasks to a subset of the project. See [Scoping a job to a subset of the project](#scoping-a-job-to-a-subset-of-the-project).
 - `--input-job-spec-path` (type: str, required): Path to the input job spec file (the job template).
 - `--target-job-spec-path` (type: str, required): Path to the target job spec file.
 - `--target` (type: str, optional): dbt target to use. If not provided, the default target from the dbt profile will be used. The selected target must produce the same graph as the supplied manifest.

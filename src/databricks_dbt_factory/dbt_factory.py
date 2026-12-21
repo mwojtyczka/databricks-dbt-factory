@@ -1,11 +1,12 @@
 import heapq
-from collections.abc import Iterator, Sequence
+from collections.abc import Collection, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import PurePosixPath, PureWindowsPath
 from typing import cast
 
 from databricks_dbt_factory.dbt_task import DbtTask
 from databricks_dbt_factory.job_partition import JobPartition, TaskPlacement, partition_tasks
+from databricks_dbt_factory.selection import SelectedAncestry
 from databricks_dbt_factory.task_factory import TaskFactory, TestTaskFactory
 from databricks_dbt_factory.utils import DYNAMIC_VALUE_REFERENCE, MAX_JOB_TASKS, build_task_key_maps
 
@@ -95,21 +96,25 @@ class DbtFactory:
         self.task_factories = task_factories
         self.bundle_tests = bundle_tests
 
-    def create_tasks(self, dbt_manifest: dict) -> list[dict]:
+    def create_tasks(self, dbt_manifest: dict, selected_ids: frozenset[str] | None = None) -> list[dict]:
         """
         Generates the Databricks task dictionaries from a dbt manifest.
 
         Args:
             dbt_manifest (dict): Parsed dbt manifest content.
+            selected_ids (frozenset[str] | None): Unique ids dbt selected (`dbt ls --output json
+                --output-keys unique_id`). When given, tasks are emitted for those resources only; see
+                `_create_tasks`.
 
         Returns:
             list[dict]: Task dictionaries ready to be injected into the `tasks` list of a
             Databricks job spec.
 
         Raises:
-            ValueError: If the generated job would exceed Databricks' 1,000-task limit.
+            ValueError: If the generated job would exceed Databricks' 1,000-task limit, or the
+                selection names nothing the factory builds a task for.
         """
-        tasks, _ = self._create_tasks(dbt_manifest)
+        tasks, _ = self._create_tasks(dbt_manifest, selected_ids)
         if len(tasks) > MAX_JOB_TASKS:
             raise ValueError(
                 f"Databricks jobs support at most {MAX_JOB_TASKS:,} tasks; this manifest generates {len(tasks):,}. "
@@ -117,9 +122,11 @@ class DbtFactory:
             )
         return [task.to_dict() for task in tasks]
 
-    def create_partitions(self, dbt_manifest: dict, split_by_tags: Sequence[str]) -> list[JobPartition]:
+    def create_partitions(
+        self, dbt_manifest: dict, split_by_tags: Sequence[str], selected_ids: frozenset[str] | None = None
+    ) -> list[JobPartition]:
         """Generates the tasks split into one job per dbt tag matching `split_by_tags`; see `partition_tasks`."""
-        return partition_tasks(*self._create_tasks(dbt_manifest), split_by_tags)
+        return partition_tasks(*self._create_tasks(dbt_manifest, selected_ids), split_by_tags)
 
     _GATEABLE_TYPES = frozenset({"model", "seed", "snapshot"})
     _DBT_TEST_TARGET_PREFIXES = _DBT_TEST_TARGET_PREFIXES
@@ -683,16 +690,27 @@ class DbtFactory:
             f"resources, so the task could run another task's resource."
         )
 
-    def _create_tasks(self, dbt_manifest: dict) -> tuple[list[DbtTask], dict[str, TaskPlacement]]:
+    def _create_tasks(
+        self, dbt_manifest: dict, selected: frozenset[str] | None = None
+    ) -> tuple[list[DbtTask], dict[str, TaskPlacement]]:
         """
         Builds `DbtTask` instances from the manifest, applying the bundling and gating policies.
 
         Args:
             dbt_manifest (dict): Parsed dbt manifest content.
+            selected (frozenset[str] | None): Unique ids dbt selected. Tasks are emitted for these
+                resources only, but the manifest is never trimmed: selector exactness, test gating and
+                ancestry are computed from the whole project, because that is what dbt runs against on
+                Databricks. A selected resource depends on its nearest *selected* ancestors, so ordering
+                survives a deselected resource in between.
 
         Returns:
             tuple[list[DbtTask], dict[str, TaskPlacement]]: `DbtTask` instances (not yet rendered to dicts), and
             the placement of each by task key.
+
+        Raises:
+            ValueError: If the selection names nothing the factory builds a task for, or (when bundling)
+                selects the tests of a resource it does not select.
         """
         dbt_nodes = self._enabled_only(dbt_manifest.get("nodes", {}))
         dbt_sources = self._enabled_only(dbt_manifest.get("sources", {}))
@@ -709,21 +727,20 @@ class DbtFactory:
             bundled_tests, standalone_tests = self._classify_tests(dbt_nodes, dbt_sources, dbt_unit_tests)
         standalone_test_ids = {full_name for full_name, _ in standalone_tests}
 
-        # Unit tests live under the manifest `unit_tests` key, not `nodes`. In per-test mode each
-        # gets its own task (those whose target model is absent are skipped), so include their ids
-        # here to receive a task key from `build_task_key_maps`.
-        unit_test_ids = (
-            self._emitted_unit_test_ids(dbt_unit_tests, dbt_nodes)
-            if not bundle and "test" in self.task_factories
-            else []
+        # Keys are assigned over the whole manifest and only then restricted to the selection. A key is a
+        # function of the node ids alone (see `build_task_key_maps`), so a resource keeps its key whichever
+        # other resources are selected, and the run history and alerts attached to it stay with it.
+        task_keys, bundled_test_keys = build_task_key_maps(
+            self._task_ids(dbt_nodes, dbt_unit_tests, bundle, standalone_test_ids), sorted(bundled_tests)
         )
-
-        task_ids = []
-        for full_name, info in dbt_nodes.items():
-            if self._node_gets_own_task(full_name, info, bundle, standalone_test_ids):
-                task_ids.append(full_name)
-        task_ids += unit_test_ids
-        task_keys, bundled_test_keys = build_task_key_maps(task_ids, sorted(bundled_tests))
+        if selected is not None:
+            bundled_tests, standalone_tests = self._select_tests(bundled_tests, standalone_tests, selected)
+            task_keys = {full_name: key for full_name, key in task_keys.items() if full_name in selected}
+            bundled_test_keys = {
+                full_name: key for full_name, key in bundled_test_keys.items() if full_name in bundled_tests
+            }
+            self._assert_selection_builds_tasks(task_keys, bundled_tests)
+            self._assert_bundled_parents_selected(bundled_tests, task_keys)
 
         gating = _Gating()
         if not bundle and "test" in self.task_factories:
@@ -734,8 +751,10 @@ class DbtFactory:
                 resources_by_task_key={task_key: full_name for full_name, task_key in task_keys.items()},
             )
 
+        # Only the dependency edges of the emitted nodes are rewired, through every node that gets no task;
+        # gating and exactness keep reading the original graph.
         tasks = self._build_resource_tasks(
-            dbt_nodes,
+            dbt_nodes if selected is None else self._rewire_to_emitted(dbt_nodes, frozenset(task_keys)),
             bundle,
             task_keys,
             bundled_test_keys,
@@ -759,6 +778,95 @@ class DbtFactory:
             tasks.extend(self._build_unit_test_tasks(dbt_unit_tests, task_keys, peers))
 
         return tasks, self._placements(peers, task_keys, bundled_test_keys)
+
+    def _task_ids(
+        self,
+        dbt_nodes: dict,
+        dbt_unit_tests: dict,
+        bundle: bool,
+        standalone_test_ids: set[str],
+    ) -> list[str]:
+        """The ids that receive a task key: every resource that gets a task of its own."""
+        task_ids: list[str] = []
+        for full_name, info in dbt_nodes.items():
+            if self._node_gets_own_task(full_name, info, bundle, standalone_test_ids):
+                task_ids.append(full_name)
+        # Unit tests live under the manifest `unit_tests` key, not `nodes`. In per-test mode each
+        # gets its own task (those whose target model is absent are skipped), so include their ids
+        # here to receive a task key from `build_task_key_maps`.
+        if not bundle and "test" in self.task_factories:
+            task_ids += self._emitted_unit_test_ids(dbt_unit_tests, dbt_nodes)
+        return task_ids
+
+    @staticmethod
+    def _assert_selection_builds_tasks(
+        task_keys: Collection[str], bundled_tests: dict[str, list[tuple[str, dict]]]
+    ) -> None:
+        """
+        Refuses a selection that leaves the job with no task.
+
+        `dbt ls` also lists resources that never become tasks (exposures, metrics, ...), and a unit test
+        whose model is absent gets none; those are ignored, but a selection made of nothing else would
+        yield an empty job.
+        """
+        if not task_keys and not bundled_tests:
+            raise ValueError(
+                "The selection selects nothing the factory builds a task for (models, seeds, snapshots, tests "
+                "and unit tests), so the generated job would have no tasks. Check the selector passed to `dbt ls`."
+            )
+
+    @staticmethod
+    def _select_tests(
+        bundled_tests: dict[str, list[tuple[str, dict]]],
+        standalone_tests: list[tuple[str, dict]],
+        selected: frozenset[str],
+    ) -> tuple[dict[str, list[tuple[str, dict]]], list[tuple[str, dict]]]:
+        """Keeps the classified tests dbt selected; a resource left without any has no bundle."""
+        kept = {
+            resource_id: [test for test in tests if test[0] in selected] for resource_id, tests in bundled_tests.items()
+        }
+        return (
+            {resource_id: tests for resource_id, tests in kept.items() if tests},
+            [test for test in standalone_tests if test[0] in selected],
+        )
+
+    @staticmethod
+    def _assert_bundled_parents_selected(
+        bundled_tests: dict[str, list[tuple[str, dict]]], task_keys: Collection[str]
+    ) -> None:
+        """A bundled test task runs after its resource's task, so selecting the tests alone cannot be honoured."""
+        for resource_id in sorted(bundled_tests):
+            if not resource_id.startswith("source.") and resource_id not in task_keys:
+                raise ValueError(
+                    f"The selection includes tests of {resource_id!r} but not {resource_id!r} itself, so the "
+                    f"bundled test task would run unordered against it. Select the resource as well, or generate "
+                    f"one task per test instead of bundling."
+                )
+
+    @classmethod
+    def _rewire_to_emitted(cls, dbt_nodes: dict, emitted: frozenset[str]) -> dict:
+        """
+        Returns `dbt_nodes` with each emitted model, seed and snapshot depending on its nearest emitted
+        ancestors (see `SelectedAncestry`). Nodes that are deselected, or selected but given no task, are
+        walked through. Tests and unit tests keep their own dependencies: a dependency on a resource this job
+        does not build is dropped when tasks are resolved, as `dbt build` runs a test against whatever exists
+        for a resource it does not build.
+        """
+        ancestry = SelectedAncestry(dbt_nodes, emitted)
+        rewired = dict(dbt_nodes)
+        for full_name in emitted:
+            info = dbt_nodes.get(full_name)
+            if info is None or info["resource_type"] not in cls._GATEABLE_TYPES:
+                continue
+            rewired[full_name] = {
+                **info,
+                # The copy must still be recognised as its manifest entry by `_own_ids`, which falls back
+                # to object identity for nodes without a `unique_id` (dbt always writes one). A node's own
+                # `unique_id` is never overwritten.
+                "unique_id": info.get("unique_id", full_name),
+                "depends_on": {**info.get("depends_on", {}), "nodes": ancestry.dependencies_of(full_name)},
+            }
+        return rewired
 
     @staticmethod
     def _placements(

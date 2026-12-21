@@ -3,6 +3,11 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any
 
+from databricks_dbt_factory.utils import DYNAMIC_VALUE_REFERENCE
+
+
+_MAX_NOTEBOOK_BASE_PARAMETERS_BYTES = 1_000_000
+
 
 class TaskType(Enum):
     """Supported task types for generated Databricks tasks."""
@@ -53,10 +58,11 @@ class DbtTaskOptions:
     dbt_tasks_deps: list[str] = field(default_factory=list)
     """Optional comma separated list of tasks that requires dbt debs. Only in effect if dbt_deps_enabled is enabled."""
 
-    task_type: TaskType = TaskType.DBT
-    """Task type to generate: `TaskType.DBT` for native dbt_task, `TaskType.NOTEBOOK` for notebook_task
-    wrapper. Strings are accepted and coerced — any value outside the enum raises `ValueError`.
-    Notebook mode enables base environment support and environment variables on serverless."""
+    task_type: TaskType = TaskType.NOTEBOOK
+    """Task type to generate: `TaskType.NOTEBOOK` for a notebook_task wrapper (default),
+    `TaskType.DBT` for a native dbt_task. Strings are accepted and coerced — any value outside the
+    enum raises `ValueError`. Notebook mode enables base environment support and environment
+    variables on serverless."""
 
     notebook_path: str | None = None
     """Path to the dbt runner notebook. Required when task_type is `TaskType.NOTEBOOK`."""
@@ -66,13 +72,15 @@ class DbtTaskOptions:
 
     def __post_init__(self):
         if not isinstance(self.task_type, TaskType):
-            object.__setattr__(self, 'task_type', TaskType(self.task_type))
+            object.__setattr__(self, "task_type", TaskType(self.task_type))
         if self.task_type is TaskType.NOTEBOOK:
+            if not self.notebook_path:
+                raise ValueError("notebook_path is required when task_type=NOTEBOOK.")
             unsupported = []
             for name, value in (
-                ('warehouse_id', self.warehouse_id),
-                ('schema', self.schema),
-                ('catalog', self.catalog),
+                ("warehouse_id", self.warehouse_id),
+                ("schema", self.schema),
+                ("catalog", self.catalog),
             ):
                 if value:
                     unsupported.append(name)
@@ -100,51 +108,66 @@ class DbtTask:
 
     def _base_spec(self) -> dict[str, Any]:
         spec: dict[str, Any] = {
-            'task_key': self.task_key,
-            'depends_on': [{'task_key': dep} for dep in (self.depends_on or [])],
+            "task_key": self.task_key,
+            "depends_on": [{"task_key": dep} for dep in (self.depends_on or [])],
         }
         if self.options.job_cluster_key:
-            spec['job_cluster_key'] = self.options.job_cluster_key
+            spec["job_cluster_key"] = self.options.job_cluster_key
         else:
-            spec['environment_key'] = self.options.environment_key
+            spec["environment_key"] = self.options.environment_key
         return spec
 
     def _to_dbt_dict(self) -> dict[str, Any]:
         spec = self._base_spec()
-        dbt_task: dict[str, Any] = {'commands': self.commands}
+        dbt_task: dict[str, Any] = {"commands": self.commands}
 
         if self.options.source:
-            dbt_task['source'] = self.options.source
+            dbt_task["source"] = self.options.source
         if self.options.project_directory:
-            dbt_task['project_directory'] = self.options.project_directory
+            dbt_task["project_directory"] = self.options.project_directory
         if self.options.schema:
-            dbt_task['schema'] = self.options.schema
+            dbt_task["schema"] = self.options.schema
         if self.options.warehouse_id:
-            dbt_task['warehouse_id'] = self.options.warehouse_id
+            dbt_task["warehouse_id"] = self.options.warehouse_id
         if self.options.catalog:
-            dbt_task['catalog'] = self.options.catalog
+            dbt_task["catalog"] = self.options.catalog
         if self.options.profiles_directory:
-            dbt_task['profiles_directory'] = self.options.profiles_directory
+            dbt_task["profiles_directory"] = self.options.profiles_directory
 
-        spec['dbt_task'] = dbt_task
+        spec["dbt_task"] = dbt_task
         return spec
 
     def _to_notebook_dict(self) -> dict[str, Any]:
+        serialized_commands = json.dumps(self.commands)
+        if DYNAMIC_VALUE_REFERENCE.search(serialized_commands):
+            raise ValueError(
+                f"Notebook task {self.task_key!r} serialized dbt_commands forms a Databricks dynamic value "
+                f"reference; rename the selected resources or change the dbt command options."
+            )
         base_parameters: dict[str, str] = {
-            'dbt_commands': json.dumps(self.commands),
+            "dbt_commands": serialized_commands,
         }
         if self.options.project_directory:
-            base_parameters['project_directory'] = self.options.project_directory
+            base_parameters["project_directory"] = self.options.project_directory
         if self.options.profiles_directory:
-            base_parameters['profiles_directory'] = self.options.profiles_directory
+            base_parameters["profiles_directory"] = self.options.profiles_directory
+
+        serialized_size = len(json.dumps(base_parameters, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+        if serialized_size > _MAX_NOTEBOOK_BASE_PARAMETERS_BYTES:
+            raise ValueError(
+                f"Notebook task {self.task_key!r} serializes base_parameters to {serialized_size:,} bytes; "
+                f"Databricks allows at most {_MAX_NOTEBOOK_BASE_PARAMETERS_BYTES:,} bytes. Shorten its dbt "
+                f"commands or path options, reduce the tests in this bundle, or generate native dbt tasks "
+                f"with --task-type dbt."
+            )
 
         notebook_task: dict[str, Any] = {
-            'notebook_path': self.options.notebook_path,
-            'base_parameters': base_parameters,
+            "notebook_path": self.options.notebook_path,
+            "base_parameters": base_parameters,
         }
         if self.options.source:
-            notebook_task['source'] = self.options.source
+            notebook_task["source"] = self.options.source
 
         spec = self._base_spec()
-        spec['notebook_task'] = notebook_task
+        spec["notebook_task"] = notebook_task
         return spec

@@ -244,20 +244,27 @@ def _tests_run_by_bundled_commands(project: Path, tasks: list[dict]) -> set[str]
     command is replayed through `dbt ls` with exactly those arguments.
     """
     resolved: set[str] = set()
-    for task in tasks:
-        for command in task.get("dbt_task", {}).get("commands", []):
-            tokens = shlex.split(command)
-            if tokens[:2] != ["dbt", "test"]:
-                continue
-            args = ["ls", "--quiet", "--output", "json", "--output-keys", "unique_id"]
-            for index, token in enumerate(tokens):
-                if token in {"--select", "--indirect-selection"}:
-                    args += [token, tokens[index + 1]]
-            result = _dbt(project, *args)
-            assert result.success, f"dbt ls failed for {command!r}: {result.exception}"
-            assert isinstance(result.result, list)
-            resolved.update(json.loads(entry)["unique_id"] for entry in result.result)
+    for tokens in _bundled_test_commands(tasks):
+        result = _dbt(project, *_ls_arguments_replaying(tokens))
+        assert result.success, f"dbt ls failed for {tokens!r}: {result.exception}"
+        assert isinstance(result.result, list)
+        resolved.update(json.loads(entry)["unique_id"] for entry in result.result)
     return resolved
+
+
+def _bundled_test_commands(tasks: list[dict]) -> list[list[str]]:
+    """The tokenised `dbt test` commands of the given tasks."""
+    commands = [shlex.split(command) for task in tasks for command in task.get("dbt_task", {}).get("commands", [])]
+    return [tokens for tokens in commands if tokens[:2] == ["dbt", "test"]]
+
+
+def _ls_arguments_replaying(tokens: list[str]) -> list[str]:
+    """`dbt ls` arguments carrying the selection of a `dbt test` command: every `--select` and the indirect mode."""
+    args = ["ls", "--quiet", "--output", "json", "--output-keys", "unique_id"]
+    for index, token in enumerate(tokens):
+        if token in {"--select", "--indirect-selection"}:
+            args += [token, tokens[index + 1]]
+    return args
 
 
 def test_a_bundled_task_runs_only_the_tests_dbt_selected(project, manifest):

@@ -62,8 +62,30 @@ os.environ["DBT_LOG_PATH"] = local_dir
 
 # If a pre-built msgpack sits next to the project, deserialize it into a manifest and inject it into
 # dbtRunner to skip dbt's parse phase (re-reading/hashing every file + DAG rebuild) on each task.
-# Falls back to a normal parse if the msgpack is absent, unusable, or was built by a different dbt version.
+# Falls back to a normal parse if the msgpack is absent, unusable, or was not built by the installed dbt version.
 # dbt makes that version check itself when it reads the file, but not for a manifest handed to dbtRunner.
+def recorded_dbt_version(serialized: bytes):
+    """
+    The dbt version a serialized manifest records, or None when it records none.
+
+    Read from the serialized map itself: `Manifest.from_msgpack` fills in the installed version for an
+    artifact that has no `metadata` or no `dbt_version`, so the decoded manifest cannot show that. Only the
+    top-level keys are read and every other value is skipped, so a large manifest is not decoded twice.
+    """
+    import msgpack
+
+    unpacker = msgpack.Unpacker(raw=False, strict_map_key=False)
+    unpacker.feed(serialized)
+    for _ in range(unpacker.read_map_header()):
+        key = unpacker.unpack()
+        if key != "metadata":
+            unpacker.skip()
+            continue
+        metadata = unpacker.unpack()
+        return metadata.get("dbt_version") if isinstance(metadata, dict) else None
+    return None
+
+
 manifest = None
 prebuilt_manifest_path = os.path.join("target", "partial_parse.msgpack")
 if os.path.exists(prebuilt_manifest_path):
@@ -73,13 +95,16 @@ if os.path.exists(prebuilt_manifest_path):
         from dbt.version import __version__ as installed_dbt_version
 
         with open(prebuilt_manifest_path, "rb") as f:
-            manifest = Manifest.from_msgpack(f.read(), decoder=extended_mashumuro_decoder)
-        built_by_dbt_version = manifest.metadata.dbt_version
+            serialized_manifest = f.read()
+        built_by_dbt_version = recorded_dbt_version(serialized_manifest)
+        if built_by_dbt_version is None:
+            raise RuntimeError("the pre-built manifest records no dbt version")
         if built_by_dbt_version != installed_dbt_version:
             raise RuntimeError(
                 f"the pre-built manifest was built by dbt {built_by_dbt_version}, "
                 f"but this task runs dbt {installed_dbt_version}; rebuild it with `dbt parse` on that version"
             )
+        manifest = Manifest.from_msgpack(serialized_manifest, decoder=extended_mashumuro_decoder)
         manifest.build_flat_graph()
         print(f"[dbt-factory] injecting pre-built manifest from {prebuilt_manifest_path} (skipping dbt parse)")
     except Exception as e:

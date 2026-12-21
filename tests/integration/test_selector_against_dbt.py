@@ -32,6 +32,7 @@ from collections.abc import Iterable, Sequence
 from pathlib import Path
 from types import SimpleNamespace
 
+import msgpack
 import pytest
 from dbt.contracts.graph.manifest import Manifest
 from dbt.parser.manifest import extended_mashumaro_encoder, extended_mashumuro_decoder
@@ -2727,29 +2728,60 @@ def test_shipped_runner_falls_back_to_live_parse_when_manifest_is_unavailable(
     assert (fallback_message in output) is expects_fallback_message
 
 
-def test_shipped_runner_parses_instead_of_injecting_a_manifest_built_by_another_dbt(tmp_path, monkeypatch, capsys):
+def _record_another_dbt_version(serialized: dict) -> None:
+    serialized["metadata"]["dbt_version"] = "1.9.0"
+
+
+def _drop_the_recorded_dbt_version(serialized: dict) -> None:
+    del serialized["metadata"]["dbt_version"]
+
+
+def _drop_the_metadata(serialized: dict) -> None:
+    del serialized["metadata"]
+
+
+@pytest.mark.parametrize(
+    ("damage", "expected_message"),
+    [
+        pytest.param(
+            _record_another_dbt_version,
+            f"was built by dbt 1.9.0, but this task runs dbt {dbt_version}",
+            id="other-version",
+        ),
+        pytest.param(_drop_the_recorded_dbt_version, "records no dbt version", id="no-recorded-version"),
+        pytest.param(_drop_the_metadata, "records no dbt version", id="no-metadata"),
+    ],
+)
+def test_shipped_runner_parses_instead_of_injecting_an_artifact_that_does_not_record_this_dbt(
+    tmp_path, monkeypatch, capsys, damage, expected_message
+):
     """
     dbt refuses a `partial_parse.msgpack` from another dbt version when it reads the file itself ("Unable to
     do partial parsing because of a version mismatch", checked on dbt-core 1.12.0), but a manifest handed
-    to `dbtRunner` skips that check. The runner therefore compares the version the msgpack records with the
-    installed one, and parses when they differ rather than running against an artifact it cannot vouch for.
-    """
-    _write_project(tmp_path, {"orders.sql": MODEL_SQL})
-    manifest = _parse(tmp_path)
-    unique_id = "model.probe.orders"
-    selectors = _run_selectors_for(manifest, unique_id)
-    artifact = tmp_path / "target" / "partial_parse.msgpack"
-    built = Manifest.from_msgpack(artifact.read_bytes(), decoder=extended_mashumuro_decoder)
-    built.metadata.dbt_version = "1.9.0"
-    artifact.write_bytes(built.to_msgpack(extended_mashumaro_encoder))
+    to `dbtRunner` skips that check. The runner therefore reads the version the artifact records and parses
+    unless it is the installed one.
 
-    namespace = _run_shipped_notebook(monkeypatch, tmp_path, selectors)
+    The version is read from the serialized map: `Manifest.from_msgpack` reports the installed version for
+    an artifact with no `dbt_version` or no `metadata`, so the decoded manifest cannot tell. The artifact
+    here knows only `legacy` and the live project only `new`, so the runner resolving `new` shows that it
+    parsed the project instead of running against the stale artifact.
+    """
+    _write_project(tmp_path, {"legacy.sql": MODEL_SQL})
+    _parse(tmp_path)
+    artifact = tmp_path / "target" / "partial_parse.msgpack"
+    serialized = msgpack.unpackb(artifact.read_bytes(), raw=False, strict_map_key=False)
+    damage(serialized)
+    artifact.write_bytes(msgpack.packb(serialized, use_bin_type=True))
+    (tmp_path / "models" / "legacy.sql").unlink()
+    (tmp_path / "models" / "new.sql").write_text(MODEL_SQL, encoding="utf-8")
+
+    namespace = _run_shipped_notebook(monkeypatch, tmp_path, ("new",))
     output = capsys.readouterr().out
 
     assert namespace["runner"].manifest is None
-    assert _runner_result_ids(namespace) == (unique_id,)
+    assert _runner_result_ids(namespace) == ("model.probe.new",)
     assert "[dbt-factory] manifest injection unavailable, falling back to dbt parse:" in output
-    assert f"was built by dbt 1.9.0, but this task runs dbt {dbt_version}" in output
+    assert expected_message in output
 
 
 def test_shipped_runner_injects_a_manifest_built_by_the_installed_dbt(tmp_path, monkeypatch):

@@ -1,0 +1,210 @@
+"""Prove `--select-file` against a real dbt: the factory must emit exactly the tasks `dbt ls` selected.
+
+Selection is dbt's, so these tests never state what a selector should match. They write a dbt project,
+have dbt parse it, ask `dbt ls` for the ids a selector resolves to, hand those ids to the factory, and
+compare the emitted tasks with what dbt itself selected — in per-test and bundled mode, since
+`--indirect-selection` changes which tests dbt lists.
+
+dbt is a declared test dependency, so these tests never skip.
+"""
+
+# Module-scoped pytest fixtures are consumed by parameter name, which pylint reads as shadowing.
+# pylint: disable=redefined-outer-name
+
+import json
+import shlex
+from pathlib import Path
+
+import pytest
+
+from databricks_dbt_factory.selection import parse_selected_ids, validate_selected_ids
+from databricks_dbt_factory.utils import build_task_key_maps
+from tests.conftest import create_dbt_factory
+from tests.integration.dbt_helpers import PROFILES
+from tests.integration.dbt_helpers import invoke_dbt as _dbt
+
+SCHEMA_YML = """\
+version: 2
+sources:
+  - name: raw
+    tables:
+      - name: t
+        columns:
+          - name: id
+            tests: [not_null]
+models:
+  - name: a
+    columns:
+      - name: id
+        tests: [not_null]
+  - name: b
+    columns:
+      - name: id
+        tests: [not_null]
+  - name: c
+    config:
+      tags: [daily]
+    columns:
+      - name: id
+        tests:
+          - relationships:
+              to: ref('a')
+              field: id
+unit_tests:
+  - name: ut_a
+    model: a
+    given: []
+    expect:
+      rows: [{id: 1}]
+"""
+
+# a -> b -> c, plus a model on a source and a singular test over b.
+MODELS = {
+    "a.sql": "select 1 as id\n",
+    "b.sql": "select * from {{ ref('a') }}\n",
+    "c.sql": "select * from {{ ref('b') }}\n",
+    "staging/s.sql": "select * from {{ source('raw', 't') }}\n",
+}
+
+
+@pytest.fixture(scope="module")
+def project(tmp_path_factory) -> Path:
+    root = tmp_path_factory.mktemp("select_file_project")
+    (root / "dbt_project.yml").write_text(
+        'name: probe\nprofile: probe\nversion: "1.0"\nconfig-version: 2\nmodel-paths: ["models"]\n'
+        'test-paths: ["tests"]\n',
+        encoding="utf-8",
+    )
+    (root / "profiles.yml").write_text(PROFILES, encoding="utf-8")
+    for relative_path, sql in MODELS.items():
+        target = root / "models" / relative_path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(sql, encoding="utf-8")
+    (root / "models" / "schema.yml").write_text(SCHEMA_YML, encoding="utf-8")
+    (root / "tests").mkdir()
+    (root / "tests" / "singular_b.sql").write_text("select * from {{ ref('b') }} where 1 = 0\n", encoding="utf-8")
+    result = _dbt(root, "parse", "--quiet")
+    assert result.success, f"dbt could not parse the generated project: {result.exception}"
+    return root
+
+
+@pytest.fixture(scope="module")
+def manifest(project: Path) -> dict:
+    return json.loads((project / "target" / "manifest.json").read_text(encoding="utf-8"))
+
+
+def _dbt_ls_output(project: Path, *selectors: str) -> str:
+    """The text `dbt ls --output json --output-keys unique_id --quiet` prints, as a pipeline would save it."""
+    args = ["ls", "--quiet", "--output", "json", "--output-keys", "unique_id"]
+    for selector in selectors:
+        args += ["--select", selector]
+    result = _dbt(project, *args)
+    assert result.success, f"dbt ls failed for {selectors!r}: {result.exception}"
+    assert isinstance(result.result, list)
+    return "\n".join(result.result) + "\n"
+
+
+def _expected_keys(selected: frozenset[str], manifest: dict) -> set[str]:
+    """Task keys for the selected resources the factory builds, derived the way the factory derives them."""
+    built = {
+        unique_id
+        for unique_id in selected
+        if manifest["nodes"].get(unique_id, {}).get("resource_type") in {"model", "seed", "snapshot", "test"}
+        or unique_id in manifest.get("unit_tests", {})
+    }
+    task_keys, _ = build_task_key_maps(sorted(built), [])
+    return set(task_keys.values())
+
+
+SELECTORS = [
+    "a",
+    "a c",
+    "+c",
+    "a+",
+    "@b",
+    "tag:daily",
+    "path:models/staging",
+    "fqn:probe.c",
+    "resource_type:model,tag:daily",
+]
+
+
+@pytest.mark.parametrize("selector", SELECTORS)
+def test_emitted_tasks_are_exactly_the_resources_dbt_selected(project, manifest, selector):
+    output = _dbt_ls_output(project, selector)
+    selected = parse_selected_ids(output)
+    validate_selected_ids(selected, manifest)
+
+    tasks = create_dbt_factory().create_tasks(manifest, selected_ids=selected)
+
+    assert {task["task_key"] for task in tasks} == _expected_keys(selected, manifest)
+
+
+def test_exclusions_are_dbts_to_apply(project, manifest):
+    """`dbt ls --exclude` removes resources before the factory sees the file; the factory adds no rule of its own."""
+    result = _dbt(
+        project, "ls", "--quiet", "--select", "a+", "--exclude", "b", "--output", "json", "--output-keys", "unique_id"
+    )
+    assert result.success
+    selected = parse_selected_ids("\n".join(result.result) + "\n")
+    assert "model.probe.b" not in selected
+
+    tasks = create_dbt_factory().create_tasks(manifest, selected_ids=selected)
+
+    assert "b_model" not in {task["task_key"] for task in tasks}
+
+
+@pytest.mark.parametrize("bundle_tests", [False, True])
+def test_bundled_and_per_test_modes_both_honour_the_selection(project, manifest, bundle_tests):
+    selected = parse_selected_ids(_dbt_ls_output(project, "a c"))
+
+    tasks = create_dbt_factory(bundle_tests=bundle_tests).create_tasks(manifest, selected_ids=selected)
+
+    keys = {task["task_key"] for task in tasks}
+    assert "a_model" in keys
+    assert "c_model" in keys
+    assert "b_model" not in keys
+
+
+def test_ordering_survives_a_deselected_model(project, manifest):
+    """`dbt ls --select 'a c'` leaves out `b`, yet `c` still runs after `a`."""
+    selected = parse_selected_ids(_dbt_ls_output(project, "a c"))
+
+    tasks = create_dbt_factory().create_tasks(manifest, selected_ids=selected)
+
+    c_task = next(task for task in tasks if task["task_key"] == "c_model")
+    assert "a_model" in {dep["task_key"] for dep in c_task["depends_on"]}
+
+
+def _test_selectors(tasks: list[dict]) -> list[tuple[str, str | None]]:
+    """The `--select` value and `--indirect-selection` mode of each emitted `dbt test` command."""
+    found = []
+    for task in tasks:
+        command = shlex.split(task["dbt_task"]["commands"][-1])
+        if command[:2] != ["dbt", "test"]:
+            continue
+        mode = command[command.index("--indirect-selection") + 1] if "--indirect-selection" in command else None
+        found.append((command[command.index("--select") + 1], mode))
+    return found
+
+
+def test_each_emitted_test_selector_runs_only_its_own_test_in_the_full_project(project, manifest):
+    """
+    Test selectors are resolved by dbt against the whole project, not the selected subset.
+
+    Feeding every emitted selector back through `dbt ls` shows it resolves to a single test even though
+    sibling tests on the deselected models share its file and test type.
+    """
+    selected = parse_selected_ids(_dbt_ls_output(project, "a"))
+
+    tasks = create_dbt_factory().create_tasks(manifest, selected_ids=selected)
+
+    selectors = _test_selectors(tasks)
+    assert selectors, "expected at least one test task for the selected model"
+    for select, mode in selectors:
+        args = ["ls", "--quiet", "--select", select, "--output", "json", "--output-keys", "unique_id"]
+        if mode:
+            args += ["--indirect-selection", mode]
+        result = _dbt(project, *args)
+        assert result.success, f"dbt ls failed for {select!r}: {result.exception}"
+        assert len(result.result) == 1, f"{select!r} ran {result.result}"

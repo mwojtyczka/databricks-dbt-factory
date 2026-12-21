@@ -17,7 +17,7 @@ from databricks_dbt_factory.job_spec import (
     resolve_job_spec_destination,
     write_job_spec,
 )
-from databricks_dbt_factory.manifest_filter import ManifestFilter
+from databricks_dbt_factory.selection import read_selected_ids
 from databricks_dbt_factory.utils import read_dbt_manifest
 from databricks_dbt_factory.dbt_task import DbtTaskOptions
 from databricks_dbt_factory.task_factory import (
@@ -178,15 +178,14 @@ def _prepare_generated_artifacts(
 ) -> tuple[list, JobSpecArtifact | None]:
     """Generates tasks, or one job of tasks per split tag, and prepares the job spec without publishing files."""
     manifest = read_dbt_manifest(args.dbt_manifest_path)
-    # `is not None` (not truthiness) so a provided-but-empty `--select ""` is routed to
-    # ManifestFilter and rejected, rather than silently skipping the filter and generating the
-    # full job. Selection runs before partitioning so `--split-by-tag` splits the selected subset.
-    if args.select is not None:
-        manifest = ManifestFilter(args.select).apply(manifest)
+    # `is not None` (not truthiness) so a provided-but-empty path is rejected as a missing file rather
+    # than silently generating the full job. Selection applies before partitioning, so `--split-by-tag`
+    # splits the selected subset.
+    selected_ids = read_selected_ids(args.select_file, manifest) if args.select_file is not None else None
     if args.split_by_tag:
-        generated = factory.create_partitions(manifest, args.split_by_tag)
+        generated = factory.create_partitions(manifest, args.split_by_tag, selected_ids)
     else:
-        generated = factory.create_tasks(manifest)
+        generated = factory.create_tasks(manifest, selected_ids)
     if args.dry_run:
         return generated, None
 
@@ -271,17 +270,15 @@ def parse_args():
     )
     parser.add_argument("--dbt-manifest-path", type=str, help="Path to the manifest file", required=True)
     parser.add_argument(
-        "--select",
+        "--select-file",
         type=str,
         required=False,
         default=None,
         help=(
-            "Optional dbt-style selector to scope the generated tasks to a subset of the manifest, "
-            "so a monorepo project can produce one job per domain without pre-filtering the manifest. "
-            "Supports space-separated union of `tag:<tag>`, `path:<dir>`, `fqn:<a.b.c>` and bare "
-            "name/fqn selectors, each optionally wrapped in the `+`/`@` graph operators (e.g. "
-            "`+my_model`, `tag:daily+`). Resolved from the manifest alone (no dbt invocation); the "
-            "full dbt selector grammar (set intersections, `state:`, `config:`, …) is not supported."
+            "Optional file of the unique ids dbt selected, to scope the generated tasks to a subset of the "
+            "manifest. Produce it with `dbt ls --select <selector> --output json --output-keys unique_id "
+            "--quiet > selected.json`, against the same project state, target and vars as the manifest. "
+            "dbt resolves the selector, so every selector syntax dbt supports works."
         ),
     )
     parser.add_argument("--input-job-spec-path", type=str, help="Path to the input job spec file", required=True)

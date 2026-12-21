@@ -6,9 +6,8 @@ import re
 import shlex
 import stat
 from dataclasses import FrozenInstanceError
-from pathlib import Path
 from tempfile import NamedTemporaryFile
-
+from pathlib import Path
 import pytest
 import yaml
 
@@ -576,51 +575,6 @@ def test_boolean_flags_default(monkeypatch):
     assert args.enable_dbt_deps is False
     assert args.dry_run is False
     assert args.task_type == "notebook"
-
-
-def test_select_defaults_to_none(monkeypatch):
-    monkeypatch.setattr("sys.argv", ["main.py", *REQUIRED_ARGS])
-    args = parse_args()
-    assert args.select is None
-
-
-def test_select_parses(monkeypatch):
-    monkeypatch.setattr("sys.argv", ["main.py", *REQUIRED_ARGS, "--select", "tag:daily +orders"])
-    args = parse_args()
-    assert args.select == "tag:daily +orders"
-
-
-@pytest.mark.parametrize("select", ["", "   "])
-def test_main_rejects_empty_select(monkeypatch, select):
-    # A provided-but-empty --select (empty string or whitespace) is routed to ManifestFilter
-    # and rejected, rather than the empty string silently skipping the filter and generating
-    # the full job. Omitting the flag entirely (select=None) still generates everything.
-    dbt_manifest_path = BASE_PATH + "/test_data/manifest.json"
-    input_job_spec_path = BASE_PATH + "/test_data/job_definition_template.yaml"
-
-    with NamedTemporaryFile(suffix=".yaml", delete=False) as temp_file:
-        target_job_spec_path = temp_file.name
-
-    monkeypatch.setattr(
-        "sys.argv",
-        [
-            "main.py",
-            "--dbt-manifest-path",
-            dbt_manifest_path,
-            "--input-job-spec-path",
-            input_job_spec_path,
-            "--target-job-spec-path",
-            target_job_spec_path,
-            "--select",
-            select,
-        ],
-    )
-    try:
-        with pytest.raises(SystemExit, match="error: Empty --select expression"):
-            main()
-    finally:
-        if os.path.exists(target_job_spec_path):
-            os.remove(target_job_spec_path)
 
 
 def test_boolean_flags_toggled(monkeypatch):
@@ -1367,65 +1321,3 @@ def test_parse_args_normalizes_any_non_string_extra_option(monkeypatch, tmp_path
     assert args.extra_dbt_command_options == "--"
     with pytest.raises(ValueError, match="cannot include selection option"):
         validate_extra_dbt_options(args.extra_dbt_command_options)
-
-
-def _tagged_manifest(tmp_path):
-    def model(name, tag):
-        return {
-            "name": name,
-            "resource_type": "model",
-            "package_name": "pkg",
-            "tags": [tag],
-            "config": {"tags": [tag]},
-            "fqn": ["pkg", name],
-            "original_file_path": f"models/{name}.sql",
-            "path": f"{name}.sql",
-            "depends_on": {"nodes": []},
-        }
-
-    manifest = {
-        "nodes": {"model.pkg.model_a": model("model_a", "a"), "model.pkg.model_b": model("model_b", "b")},
-        "sources": {},
-        "unit_tests": {},
-        "parent_map": {"model.pkg.model_a": [], "model.pkg.model_b": []},
-        "child_map": {"model.pkg.model_a": [], "model.pkg.model_b": []},
-    }
-    path = tmp_path / "manifest.json"
-    path.write_text(json.dumps(manifest), encoding="utf-8")
-    return path
-
-
-def _run_select_with_split(monkeypatch, tmp_path, split_tag):
-    monkeypatch.setattr(
-        "sys.argv",
-        [
-            "main.py",
-            "--dbt-manifest-path",
-            str(_tagged_manifest(tmp_path)),
-            "--input-job-spec-path",
-            BASE_PATH + "/test_data/job_definition_template.yaml",
-            "--target-job-spec-path",
-            str(tmp_path / "out.yaml"),
-            "--task-type",
-            "dbt",
-            "--select",
-            "tag:a",
-            "--split-by-tag",
-            split_tag,
-            "--dry-run",
-        ],
-    )
-    main()
-
-
-def test_main_select_runs_before_split_by_tag(monkeypatch, capsys, tmp_path):
-    # --select scopes the manifest first, so the split only sees the selected subset.
-    _run_select_with_split(monkeypatch, tmp_path, "a")
-    out = capsys.readouterr().out
-    assert "model_a" in out
-    assert "model_b" not in out
-
-
-def test_main_split_by_a_tag_dropped_by_select_is_reported(monkeypatch, tmp_path):
-    with pytest.raises(SystemExit, match="error: --split-by-tag 'b' matches no tag"):
-        _run_select_with_split(monkeypatch, tmp_path, "b")

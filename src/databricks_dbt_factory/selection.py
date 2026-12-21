@@ -1,0 +1,182 @@
+"""Reads the resource selection produced by `dbt ls`.
+
+Selection is dbt's job: the factory never interprets a selector. A pipeline runs
+`dbt ls --select <selector> --output json --output-keys unique_id --quiet` and hands the output to
+`--select-file`; the factory then builds tasks for exactly those unique ids.
+"""
+
+import json
+import re
+
+# Every manifest section an enabled resource that `dbt ls` lists can come from. The factory builds tasks
+# for only some of them, but `dbt ls` lists the others too, so an id is "unknown" only when it is in none
+# of them. `disabled` is deliberately absent: `dbt ls` never lists a disabled resource, so such an id
+# means the selection file and the manifest come from different project states.
+_MANIFEST_SECTIONS = (
+    "nodes",
+    "sources",
+    "unit_tests",
+    "exposures",
+    "metrics",
+    "semantic_models",
+    "saved_queries",
+    "groups",
+)
+
+_MAX_REPORTED_IDS = 10
+
+
+def parse_selected_ids(text: str) -> frozenset[str]:
+    """
+    Parses `dbt ls --output json --output-keys unique_id` output into a set of unique ids.
+
+    Each non-blank line is either a JSON object with a `unique_id` key or a bare unique id. Any other
+    line is rejected rather than skipped: a skipped line would silently shrink the job.
+
+    Raises:
+        ValueError: on a line that is neither form, or when no id is present.
+    """
+    selected: set[str] = set()
+    for number, raw_line in enumerate(text.splitlines(), start=1):
+        line = raw_line.strip()
+        if not line:
+            continue
+        if line.startswith("{"):
+            selected.add(_unique_id_of(line, number))
+        elif _looks_like_unique_id(line):
+            selected.add(line)
+        else:
+            raise ValueError(
+                f"Cannot read line {number} of the selection file: {line!r} is neither a JSON object with a "
+                f"`unique_id` nor a bare unique id. Generate the file with "
+                f"`dbt ls --output json --output-keys unique_id --quiet`; without `--quiet` dbt also prints "
+                f"log lines to stdout."
+            )
+    if not selected:
+        raise ValueError(
+            "The selection file selects nothing, so the generated job would have no tasks. "
+            "Check the selector passed to `dbt ls`."
+        )
+    return frozenset(selected)
+
+
+def validate_selected_ids(selected_ids: frozenset[str], manifest: dict) -> None:
+    """
+    Refuses ids that are absent from every section of the manifest.
+
+    An unknown id means the selection and the manifest come from different project states, so tasks
+    built from them would not be the ones dbt selected.
+    """
+    known: set[str] = set()
+    for section in _MANIFEST_SECTIONS:
+        known.update(manifest.get(section) or {})
+    unknown = sorted(selected_ids - known)
+    if unknown:
+        shown = ", ".join(unknown[:_MAX_REPORTED_IDS])
+        more = f" (and {len(unknown) - _MAX_REPORTED_IDS} more)" if len(unknown) > _MAX_REPORTED_IDS else ""
+        raise ValueError(
+            f"The selection file lists ids that are not in the manifest: {shown}{more}. Run `dbt parse` and "
+            f"`dbt ls` against the same project state, target and vars."
+        )
+
+
+def read_selected_ids(path: str, manifest: dict) -> frozenset[str]:
+    """Reads and validates the selection file at `path` against `manifest`."""
+    with open(path, encoding="utf-8") as selection_file:
+        selected = parse_selected_ids(selection_file.read())
+    validate_selected_ids(selected, manifest)
+    return selected
+
+
+class SelectedAncestry:
+    """
+    Resolves a selected node's dependencies to its nearest *selected* ancestors.
+
+    A deselected node between two selected ones is walked through rather than dropped, so `a -> b -> c`
+    selected as `a c` still orders `c` after `a`, as `dbt build --select 'a c'` does. Dependencies that
+    are not deselected nodes (selected nodes, sources) are kept as they are. The walk is iterative and
+    memoised, so deep or wide deselected regions cost one visit per node.
+    """
+
+    def __init__(self, dbt_nodes: dict, selected: frozenset[str]):
+        self._nodes = dbt_nodes
+        self._selected = selected
+        self._through: dict[str, list[str]] = {}
+
+    def dependencies_of(self, full_name: str) -> list[str]:
+        """`full_name`'s dependencies, each deselected one replaced by what it depends on, transitively."""
+        for dependency in self._direct(full_name):
+            if self._is_deselected(dependency):
+                self._through_deselected(dependency)
+        return self._flatten(full_name)
+
+    def _direct(self, full_name: str) -> list[str]:
+        return self._nodes[full_name].get("depends_on", {}).get("nodes", [])
+
+    def _is_deselected(self, dependency: str) -> bool:
+        return dependency in self._nodes and dependency not in self._selected
+
+    def _through_deselected(self, full_name: str) -> list[str]:
+        """What a deselected node stands for: its own dependencies with deselected ones resolved the same way."""
+        if full_name not in self._through:
+            self._walk(full_name)
+        return self._through[full_name]
+
+    def _walk(self, start: str) -> None:
+        """
+        Post-order walk from `start`, memoising every deselected node it resolves.
+
+        A node is on the current path only once the walk has *entered* it. A dependency that is merely
+        queued behind a sibling is not: it must still be resolved first, or the sibling is memoised
+        without its ancestors.
+        """
+        on_path: set[str] = set()
+        stack = [start]
+        while stack:
+            current = stack[-1]
+            if current in self._through:
+                stack.pop()
+                continue
+            on_path.add(current)
+            pending: list[str] = []
+            for dependency in self._direct(current):
+                if self._is_deselected(dependency) and dependency not in self._through and dependency not in on_path:
+                    pending.append(dependency)
+            if pending:
+                stack.extend(pending)
+                continue
+            self._through[current] = self._flatten(current)
+            on_path.discard(current)
+            stack.pop()
+
+    def _flatten(self, full_name: str) -> list[str]:
+        """Direct dependencies with each memoised deselected one replaced by its resolution.
+
+        A dependency still unresolved here is on a dependency cycle (which dbt never writes) and contributes nothing.
+        """
+        resolved: list[str] = []
+        for dependency in self._direct(full_name):
+            resolved.extend(self._through.get(dependency, []) if self._is_deselected(dependency) else [dependency])
+        return list(dict.fromkeys(resolved))
+
+
+def _unique_id_of(line: str, number: int) -> str:
+    try:
+        entry = json.loads(line)
+    except json.JSONDecodeError as error:
+        raise ValueError(f"Cannot read line {number} of the selection file: invalid JSON ({error.msg}).") from error
+    unique_id = entry.get("unique_id") if isinstance(entry, dict) else None
+    if not isinstance(unique_id, str) or not unique_id:
+        raise ValueError(
+            f"Cannot read line {number} of the selection file: it has no `unique_id`. Generate the file with "
+            f"`dbt ls --output json --output-keys unique_id --quiet`."
+        )
+    return unique_id
+
+
+_UNIQUE_ID = re.compile(r"[a-z][a-z_]*\.[^\s.]+\.\S+")
+
+
+def _looks_like_unique_id(line: str) -> bool:
+    """A dbt unique id is `<resource type>.<package>.<name>...`: a lowercase type, a dotless package, no whitespace."""
+    return _UNIQUE_ID.fullmatch(line) is not None

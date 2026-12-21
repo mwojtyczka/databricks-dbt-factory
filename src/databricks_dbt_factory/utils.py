@@ -9,36 +9,11 @@ DYNAMIC_VALUE_REFERENCE = re.compile(r"\{\{[^{}]+\}\}")
 # Databricks caps task keys at 100 characters (letters, numbers, underscores, hyphens).
 MAX_TASK_KEY_LENGTH = 100
 
-# dbt resource types the factory materializes as their own run tasks: the types a `--select`
-# expression targets directly, and the types whose downstream deps get gated on tests. Shared
-# by `DbtFactory` (gating) and `ManifestFilter` (selection) so the two stay in agreement.
-SELECTABLE_TYPES = frozenset({"model", "seed", "snapshot"})
-
 # Databricks caps jobs at 1,000 tasks.
 MAX_JOB_TASKS = 1_000
 
-# A separate concept from `SELECTABLE_TYPES`: key formatting must not shift if selection semantics change.
 # dbt resource types whose task key is `<resource_name>_<type>` (the type doubles as the suffix).
 _SUFFIXED_TYPES = frozenset({"model", "seed", "snapshot"})
-
-
-def unit_test_model(unit_test_info: dict) -> str | None:
-    """
-    Returns the full name of the model a unit test targets, or None if it can't be resolved.
-
-    Prefers dbt's already-resolved `depends_on.nodes`, which is the authority: dbt resolves the
-    `model` field to a node id at parse time and rewrites unit tests on *versioned* models to target
-    `model.<pkg>.<name>.v<N>` while leaving `model` as the bare name. Falls back to rebuilding
-    `model.<pkg>.<model>` from the `model` field only when `depends_on` is absent.
-    """
-    for dep in unit_test_info.get("depends_on", {}).get("nodes", []):
-        if dep.startswith("model."):
-            return dep
-    model = unit_test_info.get("model")
-    package = unit_test_info.get("package_name")
-    if model and package:
-        return f"model.{package}.{model}"
-    return None
 
 
 def _resource_name(unique_id: str) -> str:

@@ -351,7 +351,15 @@ databricks_dbt_factory  \
 
 - `--new-job-name` (type: str, optional, default: None): Optional job name. If provided, the existing job name in the job spec is updated.
 - `--dbt-manifest-path` (type: str, required): Path to the dbt manifest file.
-- `--select` (type: str, optional, default: None): dbt-style selector to scope the generated tasks to a subset of the manifest — useful for monorepo projects that generate one job per domain without pre-filtering the manifest. Supports a space-separated union of `tag:<tag>`, `path:<dir>`, `fqn:<a.b.c>`, and bare name/fqn selectors, each optionally wrapped in the `+`/`@` graph operators (e.g. `--select "tag:daily"`, `--select "+my_model"`, `--select "staging.orders+"`). Multiple selectors can be combined in one space-separated string and are **unioned** — a node is kept if it matches any of them (e.g. `--select "tag:daily +my_model path:models/staging"` keeps everything tagged `daily`, plus `my_model` and its ancestors, plus everything under `models/staging/`), matching `dbt ls --select "a b"`. Note that `path:` is matched as a prefix of the node's full file path (e.g. `path:models/staging`, not `path:staging`). Resolved from the manifest alone with no dbt invocation, so the full dbt selector grammar (set intersections with commas like `tag:daily,path:staging`, `state:`, `config:`, …) is **not** supported. Deselected upstream models are pruned from `depends_on`, mirroring `dbt build --select`.
+- `--select-file` (type: str, optional, default: None): File listing the unique ids dbt selected, to scope the generated tasks to a subset of the project — for example one job per domain in a monorepo. dbt resolves the selector, so every selector syntax dbt supports works, including `--exclude` and YAML selectors:
+
+  ```commandline
+  dbt parse
+  dbt ls --select "tag:daily+" --output json --output-keys unique_id --quiet > selected.json
+  databricks_dbt_factory --dbt-manifest-path target/manifest.json --select-file selected.json ...
+  ```
+
+  Run `dbt parse` and `dbt ls` against the same project state, target and vars. `--quiet` is required: without it dbt prints log lines to stdout, which the factory rejects. Tasks are generated for the listed models, seeds, snapshots, tests and unit tests, and a selected resource depends on its nearest *selected* ancestors, so ordering survives a deselected model in between. Which tests run is dbt's decision (`dbt ls` applies `--indirect-selection`, eager by default). The factory refuses an empty file, an id absent from the manifest, and bundled tests whose resource is not selected. Selector exactness is still checked against the whole manifest, because dbt resolves each generated selector against the whole project.
 - `--input-job-spec-path` (type: str, required): Path to the input job spec file (the job template).
 - `--target-job-spec-path` (type: str, required): Path to the target job spec file.
 - `--target` (type: str, optional): dbt target to use. If not provided, the default target from the dbt profile will be used. The selected target must produce the same graph as the supplied manifest.

@@ -26,7 +26,7 @@ def _deps(task: dict) -> set[str]:
 def _chain(*names: str) -> dict:
     """Models where each one refs the previous: a -> b -> c ..."""
     entries = []
-    previous = None
+    previous: str | None = None
     for name in names:
         entries.append(_model("pkg", name, depends_on=[previous] if previous else None))
         previous = f"model.pkg.{name}"

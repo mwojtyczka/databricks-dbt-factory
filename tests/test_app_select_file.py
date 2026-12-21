@@ -27,7 +27,7 @@ def _write_manifest(directory: Path) -> Path:
     }
     # The exposure is known to the manifest but the factory builds no task for it, like `dbt ls` output
     # that mentions resources outside models, seeds, snapshots and tests.
-    exposures = {"exposure.pkg.dashboard": {}}
+    exposures: dict[str, dict] = {"exposure.pkg.dashboard": {}}
     path.write_text(json.dumps({"nodes": nodes, "exposures": exposures}), encoding="utf-8")
     return path
 

@@ -1403,7 +1403,7 @@ def test_same_type_tests_in_one_file_get_distinct_selectors(dbt_factory):
 
     assert commands["not_null_a_id_test"] != commands["not_null_b_id_test"]
     assert commands["not_null_a_id_test"] == (
-        "dbt test --select fqn:not_null_a_id,package:pkg,file:schema.yml,resource_type:test,test_name:not_null --target dev --indirect-selection empty"
+        "dbt test --select fqn:not_null_a_id,package:pkg,resource_type:test,test_name:not_null --target dev --indirect-selection empty"
     )
 
 
@@ -1429,7 +1429,7 @@ def test_data_test_selector_includes_its_test_name(dbt_factory):
     by_key = {t["task_key"]: t for t in tasks}
 
     assert by_key["not_null_a_id_test"]["dbt_task"]["commands"] == [
-        "dbt test --select fqn:pkg.marts.not_null_a_id,package:pkg,file:schema.yml,resource_type:test,test_name:not_null --target dev --indirect-selection empty"
+        "dbt test --select fqn:pkg.marts.not_null_a_id,package:pkg,resource_type:test,test_name:not_null --target dev --indirect-selection empty"
     ]
 
 
@@ -1460,7 +1460,7 @@ def test_singular_test_sharing_a_models_fqn_generates_now_that_selection_is_empt
         " --target dev --indirect-selection empty"
     )
     assert commands["not_null_beta_id_test"] == (
-        "dbt test --select fqn:pkg.not_null_beta_id,package:pkg,file:schema.yml,resource_type:test,"
+        "dbt test --select fqn:pkg.not_null_beta_id,package:pkg,resource_type:test,"
         "test_name:not_null --target dev --indirect-selection empty"
     )
 
@@ -2055,3 +2055,73 @@ def test_bundled_test_for_a_parent_without_a_task_factory_is_refused():
 
     with pytest.raises(ValueError, match=seed_name):
         factory.create_tasks({"nodes": {seed_name: seed_info, test_name: test_info}})
+
+
+def _generic_test(package: str, name: str, parent: str, yaml_path: str, generated: str, test_name: str) -> tuple:
+    """A generic test as dbt writes it: declared in a YAML file but backed by a generated `<name>.sql`."""
+    full_name, info = _test(package, name, [parent], path=yaml_path, test_name=test_name)
+    info["path"] = generated
+    return full_name, info
+
+
+def test_generic_test_selector_does_not_depend_on_the_file_term(dbt_factory):
+    # dbt 1.x matches `file:` against the declaring YAML (`original_file_path`), dbt v2 against the generated
+    # `<name>.sql` (`path`), so no `file:` value selects a generic test on both. The selector must identify
+    # the test through the fqn, package, resource type and test type instead.
+    nodes = dict(
+        [
+            _model("pkg", "customers", path="models/marts/customers.sql"),
+            _generic_test(
+                "pkg",
+                "not_null_customers_id",
+                "model.pkg.customers",
+                "models/marts/customers.yml",
+                "not_null_customers_id.sql",
+                "not_null",
+            ),
+        ]
+    )
+
+    commands = {t["task_key"]: t["dbt_task"]["commands"][0] for t in dbt_factory.create_tasks({"nodes": nodes})}
+
+    assert commands["not_null_customers_id_test"] == (
+        "dbt test --select fqn:pkg.not_null_customers_id,package:pkg,resource_type:test,test_name:not_null"
+        " --target dev --indirect-selection empty"
+    )
+
+
+def test_long_generic_test_name_with_hashed_file_name_has_no_file_term(dbt_factory):
+    long_name = "dbt_utils_expression_is_true_customers_lifetime_spend_pretax_lifetime_tax_paid_lifetime_spend"
+    nodes = dict(
+        [
+            _model("pkg", "customers", path="models/marts/customers.sql"),
+            _generic_test(
+                "pkg",
+                long_name,
+                "model.pkg.customers",
+                "models/marts/customers.yml",
+                "dbt_utils_expression_is_true_c_177c20685a18a9071d4a71719e3d9565.sql",
+                "expression_is_true",
+            ),
+        ]
+    )
+
+    tasks = dbt_factory.create_tasks({"nodes": nodes})
+    commands = [t["dbt_task"]["commands"][0] for t in tasks if t["task_key"].endswith("_test")]
+
+    assert commands == [
+        f"dbt test --select fqn:pkg.{long_name},package:pkg,resource_type:test,test_name:expression_is_true"
+        " --target dev --indirect-selection empty"
+    ]
+
+
+def test_singular_test_keeps_its_file_term(dbt_factory):
+    # A singular test's `path` and `original_file_path` share a base name, so `file:` is valid on both dbt lines.
+    nodes = dict([_test("pkg", "assert_positive", [], path="data-tests/assert_positive.sql")])
+
+    commands = [t["dbt_task"]["commands"][0] for t in dbt_factory.create_tasks({"nodes": nodes})]
+
+    assert commands == [
+        "dbt test --select fqn:pkg.assert_positive,package:pkg,file:assert_positive.sql,resource_type:test"
+        " --target dev --indirect-selection empty"
+    ]

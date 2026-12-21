@@ -106,7 +106,7 @@ resources:
         environment_key: Default
         dbt_task:
           commands:
-          - dbt test --select fqn:dbt_demo.models.sql_model1.unique_zzz_game_details_game_id,package:dbt_demo,file:schemas.yml,resource_type:test,test_name:unique --target dev --indirect-selection empty
+          - dbt test --select fqn:dbt_demo.models.sql_model1.unique_zzz_game_details_game_id,package:dbt_demo,resource_type:test,test_name:unique --target dev --indirect-selection empty
           source: GIT
       - task_key: not_null_zzz_game_details_game_id_test
         depends_on:
@@ -114,7 +114,7 @@ resources:
         environment_key: Default
         dbt_task:
           commands:
-          - dbt test --select fqn:dbt_demo.models.sql_model1.not_null_zzz_game_details_game_id,package:dbt_demo,file:schemas.yml,resource_type:test,test_name:not_null --target dev --indirect-selection empty
+          - dbt test --select fqn:dbt_demo.models.sql_model1.not_null_zzz_game_details_game_id,package:dbt_demo,resource_type:test,test_name:not_null --target dev --indirect-selection empty
           source: GIT
       - task_key: not_null_zzz_game_details_home_test
         depends_on:
@@ -122,7 +122,7 @@ resources:
         environment_key: Default
         dbt_task:
           commands:
-          - dbt test --select fqn:dbt_demo.models.sql_model1.not_null_zzz_game_details_home,package:dbt_demo,file:schemas.yml,resource_type:test,test_name:not_null --target dev --indirect-selection empty
+          - dbt test --select fqn:dbt_demo.models.sql_model1.not_null_zzz_game_details_home,package:dbt_demo,resource_type:test,test_name:not_null --target dev --indirect-selection empty
           source: GIT
       - task_key: accepted_values_zzz_game_details_home__Amsterdam__San_Francisco__Seattle_test
         depends_on:
@@ -130,7 +130,7 @@ resources:
         environment_key: Default
         dbt_task:
           commands:
-          - dbt test --select fqn:dbt_demo.models.sql_model1.accepted_values_zzz_game_details_home__Amsterdam__San_Francisco__Seattle,package:dbt_demo,file:schemas.yml,resource_type:test,test_name:accepted_values --target dev --indirect-selection empty
+          - dbt test --select fqn:dbt_demo.models.sql_model1.accepted_values_zzz_game_details_home__Amsterdam__San_Francisco__Seattle,package:dbt_demo,resource_type:test,test_name:accepted_values --target dev --indirect-selection empty
           source: GIT
       - task_key: not_null_zzz_game_details_visitor_test
         depends_on:
@@ -138,7 +138,7 @@ resources:
         environment_key: Default
         dbt_task:
           commands:
-          - dbt test --select fqn:dbt_demo.models.sql_model1.not_null_zzz_game_details_visitor,package:dbt_demo,file:schemas.yml,resource_type:test,test_name:not_null --target dev --indirect-selection empty
+          - dbt test --select fqn:dbt_demo.models.sql_model1.not_null_zzz_game_details_visitor,package:dbt_demo,resource_type:test,test_name:not_null --target dev --indirect-selection empty
           source: GIT
       - task_key: accepted_values_zzz_game_details_visitor__Amsterdam__San_Francisco__Seattle_test
         depends_on:
@@ -146,7 +146,7 @@ resources:
         environment_key: Default
         dbt_task:
           commands:
-          - dbt test --select fqn:dbt_demo.models.sql_model1.accepted_values_zzz_game_details_visitor__Amsterdam__San_Francisco__Seattle,package:dbt_demo,file:schemas.yml,resource_type:test,test_name:accepted_values --target dev --indirect-selection empty
+          - dbt test --select fqn:dbt_demo.models.sql_model1.accepted_values_zzz_game_details_visitor__Amsterdam__San_Francisco__Seattle,package:dbt_demo,resource_type:test,test_name:accepted_values --target dev --indirect-selection empty
           source: GIT
       - task_key: not_null_zzz_game_details_home_score_test
         depends_on:
@@ -154,7 +154,7 @@ resources:
         environment_key: Default
         dbt_task:
           commands:
-          - dbt test --select fqn:dbt_demo.models.sql_model1.not_null_zzz_game_details_home_score,package:dbt_demo,file:schemas.yml,resource_type:test,test_name:not_null --target dev --indirect-selection empty
+          - dbt test --select fqn:dbt_demo.models.sql_model1.not_null_zzz_game_details_home_score,package:dbt_demo,resource_type:test,test_name:not_null --target dev --indirect-selection empty
           source: GIT
       - task_key: not_null_zzz_game_details_visitor_score_test
         depends_on:
@@ -162,7 +162,7 @@ resources:
         environment_key: Default
         dbt_task:
           commands:
-          - dbt test --select fqn:dbt_demo.models.sql_model1.not_null_zzz_game_details_visitor_score,package:dbt_demo,file:schemas.yml,resource_type:test,test_name:not_null --target dev --indirect-selection empty
+          - dbt test --select fqn:dbt_demo.models.sql_model1.not_null_zzz_game_details_visitor_score,package:dbt_demo,resource_type:test,test_name:not_null --target dev --indirect-selection empty
           source: GIT
       - task_key: not_null_zzz_game_details_winner_test
         depends_on:
@@ -170,7 +170,7 @@ resources:
         environment_key: Default
         dbt_task:
           commands:
-          - dbt test --select fqn:dbt_demo.models.sql_model1.not_null_zzz_game_details_winner,package:dbt_demo,file:schemas.yml,resource_type:test,test_name:not_null --target dev --indirect-selection empty
+          - dbt test --select fqn:dbt_demo.models.sql_model1.not_null_zzz_game_details_winner,package:dbt_demo,resource_type:test,test_name:not_null --target dev --indirect-selection empty
           source: GIT
       - task_key: accepted_values_zzz_game_details_winner__Amsterdam__San_Francisco__Seattle_test
         depends_on:
@@ -178,7 +178,7 @@ resources:
         environment_key: Default
         dbt_task:
           commands:
-          - dbt test --select fqn:dbt_demo.models.sql_model1.accepted_values_zzz_game_details_winner__Amsterdam__San_Francisco__Seattle,package:dbt_demo,file:schemas.yml,resource_type:test,test_name:accepted_values --target dev --indirect-selection empty
+          - dbt test --select fqn:dbt_demo.models.sql_model1.accepted_values_zzz_game_details_winner__Amsterdam__San_Francisco__Seattle,package:dbt_demo,resource_type:test,test_name:accepted_values --target dev --indirect-selection empty
           source: GIT
       - task_key: not_null_zzz_game_details_date_test
         depends_on:
@@ -186,7 +186,7 @@ resources:
         environment_key: Default
         dbt_task:
           commands:
-          - dbt test --select fqn:dbt_demo.models.sql_model1.not_null_zzz_game_details_date,package:dbt_demo,file:schemas.yml,resource_type:test,test_name:not_null --target dev --indirect-selection empty
+          - dbt test --select fqn:dbt_demo.models.sql_model1.not_null_zzz_game_details_date,package:dbt_demo,resource_type:test,test_name:not_null --target dev --indirect-selection empty
           source: GIT
       - task_key: unique_first_dbt_model_id_test
         depends_on:
@@ -194,7 +194,7 @@ resources:
         environment_key: Default
         dbt_task:
           commands:
-          - dbt test --select fqn:dbt_demo.models.sql_model2.unique_first_dbt_model_id,package:dbt_demo,file:schemas.yml,resource_type:test,test_name:unique --target dev --indirect-selection empty
+          - dbt test --select fqn:dbt_demo.models.sql_model2.unique_first_dbt_model_id,package:dbt_demo,resource_type:test,test_name:unique --target dev --indirect-selection empty
           source: GIT
       - task_key: not_null_first_dbt_model_id_test
         depends_on:
@@ -202,7 +202,7 @@ resources:
         environment_key: Default
         dbt_task:
           commands:
-          - dbt test --select fqn:dbt_demo.models.sql_model2.not_null_first_dbt_model_id,package:dbt_demo,file:schemas.yml,resource_type:test,test_name:not_null --target dev --indirect-selection empty
+          - dbt test --select fqn:dbt_demo.models.sql_model2.not_null_first_dbt_model_id,package:dbt_demo,resource_type:test,test_name:not_null --target dev --indirect-selection empty
           source: GIT
       - task_key: unique_second_dbt_model_id_test
         depends_on:
@@ -210,7 +210,7 @@ resources:
         environment_key: Default
         dbt_task:
           commands:
-          - dbt test --select fqn:dbt_demo.models.sql_model2.unique_second_dbt_model_id,package:dbt_demo,file:schemas.yml,resource_type:test,test_name:unique --target dev --indirect-selection empty
+          - dbt test --select fqn:dbt_demo.models.sql_model2.unique_second_dbt_model_id,package:dbt_demo,resource_type:test,test_name:unique --target dev --indirect-selection empty
           source: GIT
       - task_key: not_null_second_dbt_model_id_test
         depends_on:
@@ -218,7 +218,7 @@ resources:
         environment_key: Default
         dbt_task:
           commands:
-          - dbt test --select fqn:dbt_demo.models.sql_model2.not_null_second_dbt_model_id,package:dbt_demo,file:schemas.yml,resource_type:test,test_name:not_null --target dev --indirect-selection empty
+          - dbt test --select fqn:dbt_demo.models.sql_model2.not_null_second_dbt_model_id,package:dbt_demo,resource_type:test,test_name:not_null --target dev --indirect-selection empty
           source: GIT
       - task_key: not_null_second_dbt_model_amount_usd_test
         depends_on:
@@ -226,7 +226,7 @@ resources:
         environment_key: Default
         dbt_task:
           commands:
-          - dbt test --select fqn:dbt_demo.models.sql_model2.not_null_second_dbt_model_amount_usd,package:dbt_demo,file:schemas.yml,resource_type:test,test_name:not_null --target dev --indirect-selection empty
+          - dbt test --select fqn:dbt_demo.models.sql_model2.not_null_second_dbt_model_amount_usd,package:dbt_demo,resource_type:test,test_name:not_null --target dev --indirect-selection empty
           source: GIT
       - task_key: changed_country_model
         depends_on:
@@ -279,7 +279,7 @@ resources:
         environment_key: Default
         dbt_task:
           commands:
-          - dbt test --select fqn:dbt_demo.models.sql_model1.unique_zzz_win_loss_records_team,package:dbt_demo,file:schemas.yml,resource_type:test,test_name:unique --target dev --indirect-selection empty
+          - dbt test --select fqn:dbt_demo.models.sql_model1.unique_zzz_win_loss_records_team,package:dbt_demo,resource_type:test,test_name:unique --target dev --indirect-selection empty
           source: GIT
       - task_key: not_null_zzz_win_loss_records_team_test
         depends_on:
@@ -287,7 +287,7 @@ resources:
         environment_key: Default
         dbt_task:
           commands:
-          - dbt test --select fqn:dbt_demo.models.sql_model1.not_null_zzz_win_loss_records_team,package:dbt_demo,file:schemas.yml,resource_type:test,test_name:not_null --target dev --indirect-selection empty
+          - dbt test --select fqn:dbt_demo.models.sql_model1.not_null_zzz_win_loss_records_team,package:dbt_demo,resource_type:test,test_name:not_null --target dev --indirect-selection empty
           source: GIT
       - task_key: not_null_zzz_win_loss_records_wins_test
         depends_on:
@@ -295,7 +295,7 @@ resources:
         environment_key: Default
         dbt_task:
           commands:
-          - dbt test --select fqn:dbt_demo.models.sql_model1.not_null_zzz_win_loss_records_wins,package:dbt_demo,file:schemas.yml,resource_type:test,test_name:not_null --target dev --indirect-selection empty
+          - dbt test --select fqn:dbt_demo.models.sql_model1.not_null_zzz_win_loss_records_wins,package:dbt_demo,resource_type:test,test_name:not_null --target dev --indirect-selection empty
           source: GIT
       - task_key: not_null_zzz_win_loss_records_losses_test
         depends_on:
@@ -303,7 +303,7 @@ resources:
         environment_key: Default
         dbt_task:
           commands:
-          - dbt test --select fqn:dbt_demo.models.sql_model1.not_null_zzz_win_loss_records_losses,package:dbt_demo,file:schemas.yml,resource_type:test,test_name:not_null --target dev --indirect-selection empty
+          - dbt test --select fqn:dbt_demo.models.sql_model1.not_null_zzz_win_loss_records_losses,package:dbt_demo,resource_type:test,test_name:not_null --target dev --indirect-selection empty
           source: GIT
       - task_key: dbt_util_country_model
         depends_on: []

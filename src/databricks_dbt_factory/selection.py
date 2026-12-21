@@ -1,8 +1,20 @@
 """Reads the resource selection produced by `dbt ls`.
 
-Selection is dbt's job: the factory never interprets a selector. A pipeline runs
-`dbt ls --select <selector> --output json --output-keys unique_id --quiet` and hands the output to
-`--select-file`; the factory then builds tasks for exactly those unique ids.
+Selection is dbt's job: the factory never interprets a selector and never trims the manifest. A
+pipeline runs `dbt ls --select <selector> --output json --output-keys unique_id --quiet` and hands the
+output to `--select-file`; the factory then builds tasks for exactly those unique ids.
+
+Two rules keep it that way:
+
+* **Do not re-implement dbt's selection.** dbt alone resolves every selector form (`path:` globs,
+  intersections, `config:`, `state:`, `--exclude`, YAML selectors) and decides which tests run
+  (`--indirect-selection`). A factory-side matcher has to model that and drifts from it, so a selector
+  dbt supports would silently select nothing or the wrong nodes.
+* **Restrict which tasks are emitted, not what the factory can see.** Each task addresses its resource
+  with a dbt selector that dbt resolves against the *whole* project at run time, so proving that
+  selector exact needs the whole manifest. Exactness, test gating and ancestry are therefore computed
+  from the full manifest, and a selected resource depends on its nearest *selected* ancestors
+  (`SelectedAncestry`) so ordering survives a deselected model in between.
 """
 
 import json

@@ -7,6 +7,7 @@ gating, ancestry — is still computed from the full manifest.
 
 import pytest
 
+from databricks_dbt_factory.dbt_factory import DbtFactory
 from tests.conftest import create_dbt_factory
 from tests.test_dbt_factory import _model, _source, _test, _unit_test
 
@@ -315,6 +316,21 @@ def test_ordering_survives_a_selected_node_that_gets_no_task():
 
     assert _keys(tasks) == {"a_model", "c_model"}
     assert _deps(_task(tasks, "c_model")) == {"a_model"}
+
+
+def test_rewiring_keeps_a_nodes_own_unique_id_and_supplies_one_when_missing():
+    """`_own_ids` recognises a node by `unique_id`; the rewired copy must neither lose nor change it."""
+    _, with_id = _model("pkg", "a")
+    with_id["unique_id"] = "model.pkg.a"
+    _, without_id = _model("pkg", "b", depends_on=["model.pkg.a"])
+    nodes = {"model.pkg.a": with_id, "model.pkg.b": without_id}
+
+    rewired = DbtFactory._rewire_to_emitted(  # pylint: disable=protected-access
+        nodes, frozenset({"model.pkg.a", "model.pkg.b"})
+    )
+
+    assert rewired["model.pkg.a"]["unique_id"] == "model.pkg.a"
+    assert rewired["model.pkg.b"]["unique_id"] == "model.pkg.b"
 
 
 def test_a_bundled_source_gate_exists_only_when_dbt_selected_the_source_tests():

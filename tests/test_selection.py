@@ -1,4 +1,5 @@
 import json
+import os
 
 import pytest
 
@@ -171,6 +172,35 @@ def test_read_selected_ids_reports_a_missing_file_by_path(tmp_path):
 
     with pytest.raises(FileNotFoundError, match="selected.json"):
         read_selected_ids(str(missing), {"nodes": {}})
+
+
+def test_read_selected_ids_reports_a_directory_by_path(tmp_path):
+    directory = tmp_path / "selected_dir"
+    directory.mkdir()
+
+    with pytest.raises(ValueError, match=r"Cannot read the selection file .*selected_dir"):
+        read_selected_ids(str(directory), {"nodes": {}})
+
+
+def test_read_selected_ids_reports_an_unreadable_file_by_path(tmp_path):
+    selected = tmp_path / "selected.json"
+    selected.write_text(_lines("model.pkg.a"), encoding="utf-8")
+    selected.chmod(0)
+    try:
+        if os.access(selected, os.R_OK):
+            pytest.skip("file permissions are not enforced for this user")
+        with pytest.raises(ValueError, match=r"Cannot read the selection file .*selected\.json"):
+            read_selected_ids(str(selected), {"nodes": {"model.pkg.a": {}}})
+    finally:
+        selected.chmod(0o600)
+
+
+def test_read_selected_ids_names_the_encoding_when_the_file_is_not_utf8(tmp_path):
+    selected = tmp_path / "selected.json"
+    selected.write_bytes(_lines("model.pkg.a").encode("utf-16"))
+
+    with pytest.raises(ValueError, match=r"selected\.json is not UTF-8 text"):
+        read_selected_ids(str(selected), {"nodes": {"model.pkg.a": {}}})
 
 
 def test_read_selected_ids_returns_validated_ids(tmp_path):

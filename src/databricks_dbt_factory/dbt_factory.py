@@ -848,7 +848,9 @@ class DbtFactory:
         """
         Returns `dbt_nodes` with each emitted model, seed and snapshot depending on its nearest emitted
         ancestors (see `SelectedAncestry`). Nodes that are deselected, or selected but given no task, are
-        walked through. Other nodes are returned unchanged.
+        walked through. Tests and unit tests keep their own dependencies: a dependency on a resource this job
+        does not build is dropped when tasks are resolved, as `dbt build` runs a test against whatever exists
+        for a resource it does not build.
         """
         ancestry = SelectedAncestry(dbt_nodes, emitted)
         rewired = dict(dbt_nodes)
@@ -859,8 +861,9 @@ class DbtFactory:
             rewired[full_name] = {
                 **info,
                 # The copy must still be recognised as its manifest entry by `_own_ids`, which falls back
-                # to object identity for nodes without a `unique_id` (dbt always writes one).
-                "unique_id": full_name,
+                # to object identity for nodes without a `unique_id` (dbt always writes one). A node's own
+                # `unique_id` is never overwritten.
+                "unique_id": info.get("unique_id", full_name),
                 "depends_on": {**info.get("depends_on", {}), "nodes": ancestry.dependencies_of(full_name)},
             }
         return rewired

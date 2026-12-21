@@ -380,14 +380,14 @@ The file is the output of `dbt ls --output json --output-keys unique_id`: one `{
 ### What is generated
 
 - Tasks for the listed models, seeds, snapshots, tests and unit tests. Other resources `dbt ls` lists, such as exposures and metrics, are ignored.
-- **Which tests run is dbt's decision.** `dbt ls` applies `--indirect-selection` (eager by default), so a test is listed when any of its resources is selected. Use `dbt ls --indirect-selection cautious` to list a test only when all of its resources are selected.
+- **Which tests run is dbt's decision.** `dbt ls` applies `--indirect-selection` (eager by default), so a test is listed when any of its resources is selected. Such a test runs after the resources this job builds, against whatever already exists for the others, as `dbt build` would. Use `dbt ls --indirect-selection cautious` to list a test only when all of its resources are selected.
 - **Ordering survives a deselected resource.** A selected resource depends on its nearest *selected* ancestors, so with `a -> b -> c` selected as `a c`, `c` still runs after `a`.
 - **Selector exactness is checked against the whole manifest.** Each task addresses its resource with a dbt selector that dbt resolves against the whole project at run time, so the factory proves it exact against every resource, selected or not.
 
 ### Combining with other options
 
 - `--split-by-tag` applies to the selected resources only. A tag with no selected resource is an error.
-- `--bundle-tests` refuses a selection that lists a test but not its resource, because the bundled test task runs after that resource's task. Per-test mode accepts the same selection.
+- `--bundle-tests` refuses a selection that lists a test but not the resource it tests, because the bundled test task runs after that resource's task. This includes selectors that match only tests, such as `test_type:singular`. Per-test mode accepts the same selection.
 
 ## Arguments
 

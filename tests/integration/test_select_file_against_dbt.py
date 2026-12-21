@@ -43,7 +43,7 @@ models:
   - name: b
     columns:
       - name: id
-        tests: [not_null]
+        tests: [not_null, unique]
   - name: c
     config:
       tags: [daily]
@@ -96,11 +96,15 @@ def manifest(project: Path) -> dict:
     return json.loads((project / "target" / "manifest.json").read_text(encoding="utf-8"))
 
 
-def _dbt_ls_output(project: Path, *selectors: str, indirect_selection: str | None = None) -> str:
+def _dbt_ls_output(
+    project: Path, *selectors: str, indirect_selection: str | None = None, exclude: str | None = None
+) -> str:
     """The text `dbt ls --output json --output-keys unique_id --quiet` prints, as a pipeline would save it."""
     args = ["ls", "--quiet", "--output", "json", "--output-keys", "unique_id"]
     for selector in selectors:
         args += ["--select", selector]
+    if exclude:
+        args += ["--exclude", exclude]
     if indirect_selection:
         args += ["--indirect-selection", indirect_selection]
     result = _dbt(project, *args)
@@ -230,6 +234,47 @@ def test_which_tests_run_is_dbts_decision_in_both_indirect_selection_modes(proje
     tasks = create_dbt_factory().create_tasks(manifest, selected_ids=selected)
 
     assert {task["task_key"] for task in tasks} == _expected_keys(selected, manifest)
+
+
+def _tests_run_by_bundled_commands(project: Path, tasks: list[dict]) -> set[str]:
+    """
+    The test ids that every emitted bundled `dbt test` command resolves to, asked of dbt itself.
+
+    A bundled command passes one `--select` per test and may pin an `--indirect-selection` mode; each
+    command is replayed through `dbt ls` with exactly those arguments.
+    """
+    resolved: set[str] = set()
+    for task in tasks:
+        for command in task.get("dbt_task", {}).get("commands", []):
+            tokens = shlex.split(command)
+            if tokens[:2] != ["dbt", "test"]:
+                continue
+            args = ["ls", "--quiet", "--output", "json", "--output-keys", "unique_id"]
+            for index, token in enumerate(tokens):
+                if token in {"--select", "--indirect-selection"}:
+                    args += [token, tokens[index + 1]]
+            result = _dbt(project, *args)
+            assert result.success, f"dbt ls failed for {command!r}: {result.exception}"
+            assert isinstance(result.result, list)
+            resolved.update(json.loads(entry)["unique_id"] for entry in result.result)
+    return resolved
+
+
+def test_a_bundled_task_runs_only_the_tests_dbt_selected(project, manifest):
+    """
+    Selecting `b` but excluding its `unique` test leaves the bundle with the tests that remain.
+
+    The bundled task's selectors are replayed through `dbt ls`: they must resolve to exactly the tests
+    `dbt ls` listed, not to the excluded sibling.
+    """
+    selected = parse_selected_ids(_dbt_ls_output(project, "b", exclude="test_name:unique"))
+    selected_tests = {unique_id for unique_id in selected if unique_id.startswith("test.")}
+    assert selected_tests, "expected tests to remain on b"
+    assert not any(".unique_b_id." in unique_id for unique_id in selected_tests), "the exclusion did not apply"
+
+    tasks = create_dbt_factory(bundle_tests=True).create_tasks(manifest, selected_ids=selected)
+
+    assert _tests_run_by_bundled_commands(project, tasks) == selected_tests
 
 
 _DBT_CLI = "import sys; from dbt.cli.main import cli; sys.argv[0] = 'dbt'; cli()"

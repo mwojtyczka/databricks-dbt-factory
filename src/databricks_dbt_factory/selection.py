@@ -111,6 +111,10 @@ class SelectedAncestry:
     selected as `a c` still orders `c` after `a`, as `dbt build --select 'a c'` does. Dependencies that
     are not deselected nodes (selected nodes, sources) are kept as they are. The walk is iterative and
     memoised, so deep or wide deselected regions cost one visit per node.
+
+    `selected` is the set of nodes that stay as dependencies. The factory passes the nodes that become
+    tasks, so a selected node that gets no task is walked through like a deselected one: a dependency on
+    it would resolve to no task key and silently drop the ordering behind it.
     """
 
     def __init__(self, dbt_nodes: dict, selected: frozenset[str]):

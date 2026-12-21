@@ -8,7 +8,7 @@ gating, ancestry — is still computed from the full manifest.
 import pytest
 
 from tests.conftest import create_dbt_factory
-from tests.test_dbt_factory import _model, _test, _unit_test
+from tests.test_dbt_factory import _model, _source, _test, _unit_test
 
 
 def _keys(tasks: list[dict]) -> set[str]:
@@ -210,6 +210,136 @@ def test_ids_of_resources_without_a_task_are_ignored(dbt_factory):
     )
 
     assert _keys(tasks) == {"a_model"}
+
+
+def test_bundled_mode_emits_selected_cross_model_and_unit_tests_only():
+    """Cross-model and zero-reference tests are emitted as their own tasks; unselected ones are not."""
+    factory = create_dbt_factory(bundle_tests=True)
+    nodes = dict(
+        [
+            _model("pkg", "a"),
+            _model("pkg", "b"),
+            _test("pkg", "rel_ab", ["model.pkg.a", "model.pkg.b"], test_name="relationships"),
+            _test("pkg", "rel_ba", ["model.pkg.b", "model.pkg.a"], test_name="relationships"),
+            _test("pkg", "singular", []),
+        ]
+    )
+    unit_tests = dict(
+        [
+            _unit_test("pkg", "a", "ut_one", depends_on=["model.pkg.a"]),
+            _unit_test("pkg", "a", "ut_two", depends_on=["model.pkg.a"]),
+        ]
+    )
+
+    tasks = factory.create_tasks(
+        {"nodes": nodes, "unit_tests": unit_tests},
+        selected_ids=frozenset(
+            {"model.pkg.a", "test.pkg.rel_ab", "test.pkg.singular", "unit_test.pkg.a.ut_one"},
+        ),
+    )
+
+    keys = _keys(tasks)
+    assert {"a_model", "rel_ab_test", "singular_test", "a_test"} <= keys
+    assert "b_model" not in keys
+    assert "rel_ba_test" not in keys
+    assert _deps(_task(tasks, "rel_ab_test")) == {"a_model"}
+
+
+def test_seeds_and_snapshots_are_selected_and_rewired_like_models(dbt_factory):
+    nodes = dict(
+        [
+            ("seed.pkg.s", {**_model("pkg", "s")[1], "resource_type": "seed"}),
+            _model("pkg", "mid", depends_on=["seed.pkg.s"]),
+            (
+                "snapshot.pkg.snap",
+                {**_model("pkg", "snap", depends_on=["model.pkg.mid"])[1], "resource_type": "snapshot"},
+            ),
+        ]
+    )
+
+    tasks = dbt_factory.create_tasks({"nodes": nodes}, selected_ids=frozenset({"seed.pkg.s", "snapshot.pkg.snap"}))
+
+    assert _keys(tasks) == {"s_seed", "snap_snapshot"}
+    assert _deps(_task(tasks, "snap_snapshot")) == {"s_seed"}
+
+
+def test_task_keys_do_not_depend_on_the_selection(dbt_factory):
+    """
+    A resource keeps the task key it has in a full run, however few others are selected.
+
+    Two packages both define `orders`, so a full run disambiguates both keys. Deriving keys from the
+    selected ids alone would hand the survivor the plain `orders_model`, so the same model would be a
+    different task, with different run history and alerts, in every job it appears in.
+    """
+    manifest = {"nodes": dict([_model("pkg_a", "orders"), _model("pkg_b", "orders")])}
+
+    full = _keys(dbt_factory.create_tasks(manifest))
+    selected = _keys(dbt_factory.create_tasks(manifest, selected_ids=frozenset({"model.pkg_a.orders"})))
+
+    assert full == {"pkg_a_orders_model", "pkg_b_orders_model"}
+    assert selected == {"pkg_a_orders_model"}
+
+
+def test_bundled_task_keys_do_not_depend_on_the_selection():
+    factory = create_dbt_factory(bundle_tests=True)
+    nodes = dict(
+        [
+            _model("pkg_a", "orders"),
+            _model("pkg_b", "orders"),
+            _test("pkg_a", "t_a", ["model.pkg_a.orders"], test_name="not_null"),
+            _test("pkg_b", "t_b", ["model.pkg_b.orders"], test_name="not_null"),
+        ]
+    )
+
+    tasks = factory.create_tasks({"nodes": nodes}, selected_ids=frozenset({"model.pkg_a.orders", "test.pkg_a.t_a"}))
+
+    assert _keys(tasks) == {"pkg_a_orders_model", "pkg_a_orders_test"}
+
+
+def test_ordering_survives_a_selected_node_that_gets_no_task():
+    """A snapshot with no registered factory is selected but never becomes a task; `c` must still follow `a`."""
+    factory = create_dbt_factory()
+    del factory.task_factories["snapshot"]
+    snapshot = {**_model("pkg", "snap", depends_on=["model.pkg.a"])[1], "resource_type": "snapshot"}
+    nodes = dict(
+        [
+            _model("pkg", "a"),
+            ("snapshot.pkg.snap", snapshot),
+            _model("pkg", "c", depends_on=["snapshot.pkg.snap"]),
+        ]
+    )
+
+    tasks = factory.create_tasks(
+        {"nodes": nodes}, selected_ids=frozenset({"model.pkg.a", "snapshot.pkg.snap", "model.pkg.c"})
+    )
+
+    assert _keys(tasks) == {"a_model", "c_model"}
+    assert _deps(_task(tasks, "c_model")) == {"a_model"}
+
+
+def test_a_bundled_source_gate_exists_only_when_dbt_selected_the_source_tests():
+    """
+    A source is never selected itself; a model gates on its bundled tests only if `dbt ls` listed them.
+
+    dbt does not select a source's tests when only the model that reads the source is selected, so the
+    factory adds no gate there either.
+    """
+    factory = create_dbt_factory(bundle_tests=True)
+    source_id, source = _source("pkg", "raw", "t")
+    nodes = dict(
+        [
+            _model("pkg", "stg", depends_on=[source_id]),
+            _test("pkg", "nn", [source_id], test_name="not_null"),
+        ]
+    )
+    manifest = {"nodes": nodes, "sources": {source_id: source}}
+
+    with_tests = factory.create_tasks(manifest, selected_ids=frozenset({"model.pkg.stg", "test.pkg.nn"}))
+    without_tests = factory.create_tasks(manifest, selected_ids=frozenset({"model.pkg.stg"}))
+
+    assert _deps(_task(with_tests, "stg_model")) == {"raw_t_test"}
+    assert _keys(without_tests) == {"stg_model"}
+    assert not _deps(_task(without_tests, "stg_model"))
 
 
 def test_bundled_tests_of_a_deselected_resource_are_refused():

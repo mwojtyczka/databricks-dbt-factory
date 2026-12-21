@@ -9,7 +9,7 @@ BASE_PATH = str(Path(__file__).resolve().parent)
 
 
 def _write_manifest(directory: Path) -> Path:
-    def model(name: str, depends_on: list[str]) -> dict:
+    def model(name: str, depends_on: list[str], tag: str) -> dict:
         return {
             "resource_type": "model",
             "name": name,
@@ -17,13 +17,14 @@ def _write_manifest(directory: Path) -> Path:
             "fqn": ["pkg", name],
             "original_file_path": f"models/{name}.sql",
             "depends_on": {"nodes": depends_on},
+            "tags": [tag],
         }
 
     path = directory / "manifest.json"
     nodes = {
-        "model.pkg.a": model("a", []),
-        "model.pkg.b": model("b", ["model.pkg.a"]),
-        "model.pkg.c": model("c", ["model.pkg.b"]),
+        "model.pkg.a": model("a", [], "sales"),
+        "model.pkg.b": model("b", ["model.pkg.a"], "sales"),
+        "model.pkg.c": model("c", ["model.pkg.b"], "crm"),
     }
     # The exposure is known to the manifest but the factory builds no task for it, like `dbt ls` output
     # that mentions resources outside models, seeds, snapshots and tests.
@@ -117,8 +118,29 @@ def test_a_missing_select_file_is_reported_by_path(monkeypatch, tmp_path):
     assert not target.exists()
 
 
-def test_the_removed_select_expression_is_not_a_cli_option(monkeypatch, capsys):
-    """Selection is dbt's: the factory takes ids from a file and no longer parses selector expressions."""
+def test_split_by_tag_splits_only_the_selected_resources(monkeypatch, tmp_path, capsys):
+    """Selection applies before the split: `c` is tagged `crm` but not selected, so there is nothing to split off."""
+    _run(monkeypatch, tmp_path, _ids("model.pkg.a", "model.pkg.b"), "--split-by-tag", "sales", "--dry-run")
+
+    main()
+
+    out = capsys.readouterr().out
+    assert "a_model" in out
+    assert "b_model" in out
+    assert "c_model" not in out
+
+
+def test_split_by_a_tag_of_only_deselected_resources_is_reported(monkeypatch, tmp_path):
+    target = _run(monkeypatch, tmp_path, _ids("model.pkg.a", "model.pkg.b"), "--split-by-tag", "crm")
+
+    with pytest.raises(SystemExit, match="error: --split-by-tag 'crm' matches no tag"):
+        main()
+
+    assert not target.exists()
+
+
+def test_the_cli_takes_selected_ids_from_a_file_and_has_no_selector_option(monkeypatch):
+    """Selection is dbt's: the factory reads ids from `--select-file` and never parses a selector expression."""
     monkeypatch.setattr(
         "sys.argv",
         [

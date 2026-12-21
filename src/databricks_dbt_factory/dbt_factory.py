@@ -1,5 +1,5 @@
 import heapq
-from collections.abc import Iterator, Sequence
+from collections.abc import Collection, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import PurePosixPath, PureWindowsPath
 from typing import cast
@@ -725,15 +725,22 @@ class DbtFactory:
         standalone_tests: list[tuple[str, dict]] = []
         if bundle:
             bundled_tests, standalone_tests = self._classify_tests(dbt_nodes, dbt_sources, dbt_unit_tests)
-            if selected is not None:
-                bundled_tests, standalone_tests = self._select_tests(bundled_tests, standalone_tests, selected)
         standalone_test_ids = {full_name for full_name, _ in standalone_tests}
 
-        task_ids = self._task_ids(dbt_nodes, dbt_unit_tests, bundle, standalone_test_ids, selected)
+        # Keys are assigned over the whole manifest and only then restricted to the selection. A key is a
+        # function of the node ids alone (see `build_task_key_maps`), so a resource keeps its key whichever
+        # other resources are selected, and the run history and alerts attached to it stay with it.
+        task_keys, bundled_test_keys = build_task_key_maps(
+            self._task_ids(dbt_nodes, dbt_unit_tests, bundle, standalone_test_ids), sorted(bundled_tests)
+        )
         if selected is not None:
-            self._assert_selection_builds_tasks(task_ids, bundled_tests)
-            self._assert_bundled_parents_selected(bundled_tests, task_ids)
-        task_keys, bundled_test_keys = build_task_key_maps(task_ids, sorted(bundled_tests))
+            bundled_tests, standalone_tests = self._select_tests(bundled_tests, standalone_tests, selected)
+            task_keys = {full_name: key for full_name, key in task_keys.items() if full_name in selected}
+            bundled_test_keys = {
+                full_name: key for full_name, key in bundled_test_keys.items() if full_name in bundled_tests
+            }
+            self._assert_selection_builds_tasks(task_keys, bundled_tests)
+            self._assert_bundled_parents_selected(bundled_tests, task_keys)
 
         gating = _Gating()
         if not bundle and "test" in self.task_factories:
@@ -744,10 +751,10 @@ class DbtFactory:
                 resources_by_task_key={task_key: full_name for full_name, task_key in task_keys.items()},
             )
 
-        # Only the dependency edges of the emitted nodes are rewired; gating and exactness keep reading
-        # the original graph.
+        # Only the dependency edges of the emitted nodes are rewired, through every node that gets no task;
+        # gating and exactness keep reading the original graph.
         tasks = self._build_resource_tasks(
-            dbt_nodes if selected is None else self._rewire_to_selected(dbt_nodes, selected),
+            dbt_nodes if selected is None else self._rewire_to_emitted(dbt_nodes, frozenset(task_keys)),
             bundle,
             task_keys,
             bundled_test_keys,
@@ -778,9 +785,8 @@ class DbtFactory:
         dbt_unit_tests: dict,
         bundle: bool,
         standalone_test_ids: set[str],
-        selected: frozenset[str] | None,
     ) -> list[str]:
-        """The ids that receive a task key: every resource with its own task, limited to `selected` if given."""
+        """The ids that receive a task key: every resource that gets a task of its own."""
         task_ids: list[str] = []
         for full_name, info in dbt_nodes.items():
             if self._node_gets_own_task(full_name, info, bundle, standalone_test_ids):
@@ -790,12 +796,12 @@ class DbtFactory:
         # here to receive a task key from `build_task_key_maps`.
         if not bundle and "test" in self.task_factories:
             task_ids += self._emitted_unit_test_ids(dbt_unit_tests, dbt_nodes)
-        if selected is not None:
-            task_ids = [full_name for full_name in task_ids if full_name in selected]
         return task_ids
 
     @staticmethod
-    def _assert_selection_builds_tasks(task_ids: list[str], bundled_tests: dict[str, list[tuple[str, dict]]]) -> None:
+    def _assert_selection_builds_tasks(
+        task_keys: Collection[str], bundled_tests: dict[str, list[tuple[str, dict]]]
+    ) -> None:
         """
         Refuses a selection that leaves the job with no task.
 
@@ -803,7 +809,7 @@ class DbtFactory:
         whose model is absent gets none; those are ignored, but a selection made of nothing else would
         yield an empty job.
         """
-        if not task_ids and not bundled_tests:
+        if not task_keys and not bundled_tests:
             raise ValueError(
                 "The selection selects nothing the factory builds a task for (models, seeds, snapshots, tests "
                 "and unit tests), so the generated job would have no tasks. Check the selector passed to `dbt ls`."
@@ -825,11 +831,12 @@ class DbtFactory:
         )
 
     @staticmethod
-    def _assert_bundled_parents_selected(bundled_tests: dict[str, list[tuple[str, dict]]], task_ids: list[str]) -> None:
+    def _assert_bundled_parents_selected(
+        bundled_tests: dict[str, list[tuple[str, dict]]], task_keys: Collection[str]
+    ) -> None:
         """A bundled test task runs after its resource's task, so selecting the tests alone cannot be honoured."""
-        emitted = set(task_ids)
         for resource_id in sorted(bundled_tests):
-            if not resource_id.startswith("source.") and resource_id not in emitted:
+            if not resource_id.startswith("source.") and resource_id not in task_keys:
                 raise ValueError(
                     f"The selection includes tests of {resource_id!r} but not {resource_id!r} itself, so the "
                     f"bundled test task would run unordered against it. Select the resource as well, or generate "
@@ -837,14 +844,15 @@ class DbtFactory:
                 )
 
     @classmethod
-    def _rewire_to_selected(cls, dbt_nodes: dict, selected: frozenset[str]) -> dict:
+    def _rewire_to_emitted(cls, dbt_nodes: dict, emitted: frozenset[str]) -> dict:
         """
-        Returns `dbt_nodes` with each selected model, seed and snapshot depending on its nearest selected
-        ancestors (see `SelectedAncestry`). Other nodes are returned unchanged.
+        Returns `dbt_nodes` with each emitted model, seed and snapshot depending on its nearest emitted
+        ancestors (see `SelectedAncestry`). Nodes that are deselected, or selected but given no task, are
+        walked through. Other nodes are returned unchanged.
         """
-        ancestry = SelectedAncestry(dbt_nodes, selected)
+        ancestry = SelectedAncestry(dbt_nodes, emitted)
         rewired = dict(dbt_nodes)
-        for full_name in selected:
+        for full_name in emitted:
             info = dbt_nodes.get(full_name)
             if info is None or info["resource_type"] not in cls._GATEABLE_TYPES:
                 continue

@@ -40,6 +40,17 @@ def test_parse_rejects_a_whitespace_free_line_that_is_not_a_unique_id(stray):
         parse_selected_ids(stray + "\n")
 
 
+def test_parse_rejects_malformed_json_and_names_the_line():
+    with pytest.raises(ValueError, match=r"line 2.*invalid JSON"):
+        parse_selected_ids(_lines("model.pkg.a") + '{"unique_id": \n')
+
+
+@pytest.mark.parametrize("entry", [{"unique_id": ""}, {"unique_id": 7}, {"unique_id": None}])
+def test_parse_rejects_a_unique_id_that_is_not_a_nonempty_string(entry):
+    with pytest.raises(ValueError, match=r"line 1.*unique_id"):
+        parse_selected_ids(json.dumps(entry) + "\n")
+
+
 def test_parse_rejects_json_without_a_unique_id():
     with pytest.raises(ValueError, match=r"line 1.*unique_id"):
         parse_selected_ids(json.dumps({"name": "a"}) + "\n")
@@ -73,6 +84,19 @@ def test_validate_rejects_ids_absent_from_the_manifest_and_names_them():
 def test_validate_accepts_an_id_from_any_manifest_section(section, unique_id):
     """`dbt ls` also lists resources the factory builds no task for; those must not be refused."""
     validate_selected_ids(frozenset({unique_id}), {section: {unique_id: {}}})
+
+
+def test_validate_names_the_first_unknown_ids_and_counts_the_rest():
+    """A mismatched manifest can leave almost every id unknown; the message stays short but reports the total."""
+    unknown = frozenset(f"model.pkg.m{index:02d}" for index in range(25))
+
+    with pytest.raises(ValueError, match=r"and 15 more") as error:
+        validate_selected_ids(unknown, {"nodes": {}})
+
+    message = str(error.value)
+    assert "model.pkg.m00" in message
+    assert "model.pkg.m09" in message
+    assert "model.pkg.m10" not in message
 
 
 def test_validate_refuses_an_id_the_manifest_only_lists_as_disabled():

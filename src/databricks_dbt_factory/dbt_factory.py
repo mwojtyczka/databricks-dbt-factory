@@ -762,14 +762,15 @@ class DbtFactory:
             indexed_tests = self._index_tests_by_resource(dbt_nodes, dbt_sources, dbt_unit_tests, task_keys)
             gating = _Gating(
                 tests=indexed_tests,
-                ancestors=self._compute_ancestors(dbt_nodes, dbt_sources) if indexed_tests else {},
+                ancestors=self._compute_ancestors(dbt_nodes, dbt_sources, dbt_functions) if indexed_tests else {},
                 resources_by_task_key={task_key: full_name for full_name, task_key in task_keys.items()},
             )
 
-        # Only the dependency edges of the emitted nodes are rewired, through every node that gets no task;
-        # gating and exactness keep reading the original graph.
+        # Only the dependency edges of the emitted nodes are rewired, through every node that gets no task
+        # (a deselected one, or a user-defined function); gating and exactness read the original graph.
+        # Without a selection every task-bearing node is emitted, so only the task-less ones are walked through.
         tasks = self._build_resource_tasks(
-            dbt_nodes if selected is None else self._rewire_to_emitted(dbt_nodes, dbt_functions, frozenset(task_keys)),
+            self._rewire_to_emitted(dbt_nodes, dbt_functions, frozenset(task_keys)),
             bundle,
             task_keys,
             bundled_test_keys,
@@ -945,7 +946,7 @@ class DbtFactory:
                 emitted.append(full_name)
         return emitted
 
-    def _compute_ancestors(self, dbt_nodes: dict, dbt_sources: dict) -> dict[str, set[str]]:
+    def _compute_ancestors(self, dbt_nodes: dict, dbt_sources: dict, dbt_functions: dict) -> dict[str, set[str]]:
         """
         Maps each testable resource's full name to the set of resources it transitively depends
         on (not including itself). Used in per-test mode to decide whether a test can safely
@@ -954,7 +955,8 @@ class DbtFactory:
         transitively. Otherwise adding `T` would create a cycle (since `T` depends on each
         ref, and some ref might depend on `N`).
         """
-        resources = {**dbt_nodes, **dbt_sources}
+        # User-defined functions get no task but can sit between two models, so a model's ancestors run through them.
+        resources = {**dbt_nodes, **dbt_sources, **dbt_functions}
         dependencies: dict[str, set[str]] = {}
         dependents: dict[str, list[str]] = {full_name: [] for full_name in resources}
         for full_name, info in resources.items():

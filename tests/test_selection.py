@@ -199,7 +199,7 @@ def test_read_selected_ids_reports_a_missing_file_by_path(tmp_path):
     missing = tmp_path / "selected.json"
 
     with pytest.raises(FileNotFoundError, match="selected.json"):
-        read_selected_ids(str(missing), {"nodes": {}})
+        read_selected_ids(str(missing))
 
 
 def test_read_selected_ids_reports_a_directory_by_path(tmp_path):
@@ -207,7 +207,7 @@ def test_read_selected_ids_reports_a_directory_by_path(tmp_path):
     directory.mkdir()
 
     with pytest.raises(ValueError, match=r"Cannot read the selection file .*selected_dir"):
-        read_selected_ids(str(directory), {"nodes": {}})
+        read_selected_ids(str(directory))
 
 
 def test_read_selected_ids_reports_an_unreadable_file_by_path(tmp_path):
@@ -218,7 +218,7 @@ def test_read_selected_ids_reports_an_unreadable_file_by_path(tmp_path):
         if os.access(selected, os.R_OK):
             pytest.skip("file permissions are not enforced for this user")
         with pytest.raises(ValueError, match=r"Cannot read the selection file .*selected\.json"):
-            read_selected_ids(str(selected), {"nodes": {"model.pkg.a": {}}})
+            read_selected_ids(str(selected))
     finally:
         selected.chmod(0o600)
 
@@ -228,11 +228,19 @@ def test_read_selected_ids_names_the_encoding_when_the_file_is_not_utf8(tmp_path
     selected.write_bytes(_lines("model.pkg.a").encode("utf-16"))
 
     with pytest.raises(ValueError, match=r"selected\.json is not UTF-8 text"):
-        read_selected_ids(str(selected), {"nodes": {"model.pkg.a": {}}})
+        read_selected_ids(str(selected))
 
 
-def test_read_selected_ids_returns_validated_ids(tmp_path):
+def test_read_selected_ids_returns_the_ids(tmp_path):
     selected = tmp_path / "selected.json"
     selected.write_text(_lines("model.pkg.a"), encoding="utf-8")
 
-    assert read_selected_ids(str(selected), {"nodes": {"model.pkg.a": {}}}) == {"model.pkg.a"}
+    assert read_selected_ids(str(selected)) == {"model.pkg.a"}
+
+
+def test_read_selected_ids_does_not_check_the_manifest(tmp_path):
+    """The factory validates against the manifest once, for the CLI and library alike; reading only parses."""
+    selected = tmp_path / "selected.json"
+    selected.write_text(_lines("model.pkg.not_in_any_manifest"), encoding="utf-8")
+
+    assert read_selected_ids(str(selected)) == {"model.pkg.not_in_any_manifest"}

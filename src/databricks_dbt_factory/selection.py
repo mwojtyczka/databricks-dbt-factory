@@ -99,8 +99,8 @@ def validate_selected_ids(selected_ids: frozenset[str], manifest: dict) -> None:
         )
 
 
-def read_selected_ids(path: str, manifest: dict) -> frozenset[str]:
-    """Reads and validates the selection file at `path` against `manifest`."""
+def read_selected_ids(path: str) -> frozenset[str]:
+    """Reads and parses the selection file at `path`; `DbtFactory` validates the ids against the manifest."""
     try:
         with open(path, encoding="utf-8") as selection_file:
             text = selection_file.read()
@@ -113,9 +113,7 @@ def read_selected_ids(path: str, manifest: dict) -> frozenset[str]:
             f"The selection file {path} is not UTF-8 text ({error.reason}). Save the output of "
             f"`dbt ls --output json --output-keys unique_id --quiet` as UTF-8."
         ) from error
-    selected = parse_selected_ids(text)
-    validate_selected_ids(selected, manifest)
-    return selected
+    return parse_selected_ids(text)
 
 
 class SelectedAncestry:

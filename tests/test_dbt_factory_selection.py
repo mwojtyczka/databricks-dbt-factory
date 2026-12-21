@@ -187,6 +187,43 @@ def test_ordering_survives_a_function_between_two_selected_models(dbt_factory):
     assert _deps(_task(tasks, "d_model")) == {"b_model"}
 
 
+def _function_between_b_and_d() -> dict:
+    """`b -> plus_b (a UDF) -> d`, with a test on `b`: dbt keeps the function in its own manifest section."""
+    nodes = dict(
+        [
+            _model("pkg", "b"),
+            _model("pkg", "d", depends_on=["function.pkg.plus_b"]),
+            _test("pkg", "t_b", ["model.pkg.b"], test_name="not_null"),
+        ]
+    )
+    functions = {"function.pkg.plus_b": {"resource_type": "function", "depends_on": {"nodes": ["model.pkg.b"]}}}
+    return {"nodes": nodes, "functions": functions}
+
+
+def test_a_test_gate_survives_a_function_between_two_selected_models(dbt_factory):
+    """`d` waits for `b`'s test, as `dbt build --select 'b d'` skips `d` when that test fails."""
+    tasks = dbt_factory.create_tasks(
+        _function_between_b_and_d(), selected_ids=frozenset({"model.pkg.b", "model.pkg.d", "test.pkg.t_b"})
+    )
+
+    assert _deps(_task(tasks, "d_model")) == {"b_model", "t_b_test"}
+
+
+def test_a_full_project_run_keeps_the_gate_across_a_function(dbt_factory):
+    """Generating without a selection must order the same way as selecting every resource."""
+    tasks = dbt_factory.create_tasks(_function_between_b_and_d())
+
+    assert _deps(_task(tasks, "d_model")) == {"b_model", "t_b_test"}
+
+
+@pytest.mark.parametrize("selected", [None, frozenset({"model.pkg.b", "model.pkg.d", "test.pkg.t_b"})])
+def test_a_bundled_model_waits_for_the_bundle_across_a_function(selected):
+    """In bundled mode the tests of `b` run in `b_test`, so `d` waits for that task."""
+    tasks = create_dbt_factory(bundle_tests=True).create_tasks(_function_between_b_and_d(), selected_ids=selected)
+
+    assert _deps(_task(tasks, "d_model")) == {"b_test"}
+
+
 def test_a_disabled_function_is_not_walked_through(dbt_factory):
     nodes = dict([_model("pkg", "b"), _model("pkg", "d", depends_on=["function.pkg.plus_b"])])
     functions = {

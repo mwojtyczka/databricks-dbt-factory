@@ -201,14 +201,32 @@ def test_ordering_survives_a_deselected_model(project, manifest):
 
 @pytest.mark.parametrize("selector", ["+d", "b d"])
 def test_ordering_survives_a_user_defined_function_between_two_models(project, manifest, selector):
-    """`b -> plus_b (a UDF) -> d`: dbt lists `function.*` ids and the function sits between the two models."""
+    """
+    `b -> plus_b (a UDF) -> d`: dbt lists `function.*` ids and the function sits between the two models.
+
+    `d` waits for `b` and for every selected test of `b`, as `dbt build --select 'b d'` skips `d` when one
+    of those tests fails (checked on dbt-core 1.12.8 with DuckDB).
+    """
     selected = parse_selected_ids(_dbt_ls_output(project, selector))
     validate_selected_ids(selected, manifest)
+    tests_of_b = {
+        unique_id
+        for unique_id in selected
+        if manifest["nodes"].get(unique_id, {}).get("resource_type") == "test"
+        and {
+            dependency
+            for dependency in manifest["nodes"][unique_id]["depends_on"]["nodes"]
+            if dependency.startswith(("model.", "seed.", "snapshot.", "source."))
+        }
+        == {"model.probe.b"}
+    }
+    assert tests_of_b, "the fixture must select a test of `b`"
+    test_keys, _ = build_task_key_maps(sorted(tests_of_b), [])
 
     tasks = create_dbt_factory().create_tasks(manifest, selected_ids=selected)
 
     d_task = next(task for task in tasks if task["task_key"] == "d_model")
-    assert "b_model" in {dep["task_key"] for dep in d_task["depends_on"]}
+    assert {dep["task_key"] for dep in d_task["depends_on"]} >= {"b_model", *test_keys.values()}
 
 
 def test_dbt_lists_a_user_defined_function_in_a_selection(project, manifest):

@@ -35,6 +35,7 @@ from types import SimpleNamespace
 import pytest
 from dbt.contracts.graph.manifest import Manifest
 from dbt.parser.manifest import extended_mashumaro_encoder, extended_mashumuro_decoder
+from dbt.version import __version__ as dbt_version
 
 from databricks_dbt_factory.dbt_factory import DbtFactory
 from databricks_dbt_factory.utils import build_task_key_maps
@@ -2724,6 +2725,48 @@ def test_shipped_runner_falls_back_to_live_parse_when_manifest_is_unavailable(
     assert namespace["runner"].manifest is None
     assert _runner_result_ids(namespace) == (unique_id,)
     assert (fallback_message in output) is expects_fallback_message
+
+
+def test_shipped_runner_parses_instead_of_injecting_a_manifest_built_by_another_dbt(tmp_path, monkeypatch, capsys):
+    """
+    dbt refuses a `partial_parse.msgpack` from another dbt version when it reads the file itself ("Unable to
+    do partial parsing because of a version mismatch", checked on dbt-core 1.12.0), but a manifest handed
+    to `dbtRunner` skips that check. The runner therefore compares the version the msgpack records with the
+    installed one, and parses when they differ rather than running against an artifact it cannot vouch for.
+    """
+    _write_project(tmp_path, {"orders.sql": MODEL_SQL})
+    manifest = _parse(tmp_path)
+    unique_id = "model.probe.orders"
+    selectors = _run_selectors_for(manifest, unique_id)
+    artifact = tmp_path / "target" / "partial_parse.msgpack"
+    built = Manifest.from_msgpack(artifact.read_bytes(), decoder=extended_mashumuro_decoder)
+    built.metadata.dbt_version = "1.9.0"
+    artifact.write_bytes(built.to_msgpack(extended_mashumaro_encoder))
+
+    namespace = _run_shipped_notebook(monkeypatch, tmp_path, selectors)
+    output = capsys.readouterr().out
+
+    assert namespace["runner"].manifest is None
+    assert _runner_result_ids(namespace) == (unique_id,)
+    assert "[dbt-factory] manifest injection unavailable, falling back to dbt parse:" in output
+    assert f"was built by dbt 1.9.0, but this task runs dbt {dbt_version}" in output
+
+
+def test_shipped_runner_injects_a_manifest_built_by_the_installed_dbt(tmp_path, monkeypatch):
+    """The version check must not turn the common case into a parse."""
+    _write_project(tmp_path, {"orders.sql": MODEL_SQL})
+    manifest = _parse(tmp_path)
+    unique_id = "model.probe.orders"
+    selectors = _run_selectors_for(manifest, unique_id)
+    built = Manifest.from_msgpack(
+        (tmp_path / "target" / "partial_parse.msgpack").read_bytes(), decoder=extended_mashumuro_decoder
+    )
+    assert built.metadata.dbt_version == dbt_version
+
+    namespace = _run_shipped_notebook(monkeypatch, tmp_path, selectors)
+
+    assert namespace["runner"].manifest is not None
+    assert _runner_result_ids(namespace) == (unique_id,)
 
 
 MICROBATCH_SQL = """\

@@ -62,16 +62,24 @@ os.environ["DBT_LOG_PATH"] = local_dir
 
 # If a pre-built msgpack sits next to the project, deserialize it into a manifest and inject it into
 # dbtRunner to skip dbt's parse phase (re-reading/hashing every file + DAG rebuild) on each task.
-# Falls back to a normal parse if the msgpack is absent or unusable.
+# Falls back to a normal parse if the msgpack is absent, unusable, or was built by a different dbt version.
+# dbt makes that version check itself when it reads the file, but not for a manifest handed to dbtRunner.
 manifest = None
 prebuilt_manifest_path = os.path.join("target", "partial_parse.msgpack")
 if os.path.exists(prebuilt_manifest_path):
     try:
         from dbt.contracts.graph.manifest import Manifest
         from dbt.parser.manifest import extended_mashumuro_decoder
+        from dbt.version import __version__ as installed_dbt_version
 
         with open(prebuilt_manifest_path, "rb") as f:
             manifest = Manifest.from_msgpack(f.read(), decoder=extended_mashumuro_decoder)
+        built_by_dbt_version = manifest.metadata.dbt_version
+        if built_by_dbt_version != installed_dbt_version:
+            raise RuntimeError(
+                f"the pre-built manifest was built by dbt {built_by_dbt_version}, "
+                f"but this task runs dbt {installed_dbt_version}; rebuild it with `dbt parse` on that version"
+            )
         manifest.build_flat_graph()
         print(f"[dbt-factory] injecting pre-built manifest from {prebuilt_manifest_path} (skipping dbt parse)")
     except Exception as e:

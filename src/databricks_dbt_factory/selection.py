@@ -35,6 +35,9 @@ _MANIFEST_SECTIONS = (
     "groups",
 )
 
+# How many unknown ids an error names. Not a dbt limit: a selection file from a different project state can
+# leave nearly every id unknown, and listing thousands would bury the message. The total is still reported
+# ("and N more"), and the first few ids are enough to tell which project, manifest or target is mismatched.
 _MAX_REPORTED_IDS = 10
 
 

@@ -238,6 +238,55 @@ def test_dbt_lists_a_user_defined_function_in_a_selection(project, manifest):
 
 
 @pytest.fixture(scope="module")
+def udf_test_project(tmp_path_factory) -> Path:
+    """The mixed test reads b directly and d through a function. The other test reaches b through two functions."""
+    root = tmp_path_factory.mktemp("udf_tests")
+    files = {
+        "dbt_project.yml": 'name: probe\nprofile: probe\nversion: "1.0"\nconfig-version: 2\n',
+        "profiles.yml": PROFILES,
+        "models/b.sql": "select 1 as id",
+        "models/d.sql": "select {{ function('plus_b') }}(1) as v",
+        "functions/plus_b.sql": "x + (select count(*) from {{ ref('b') }})",
+        "functions/plus_d.sql": "x + (select min(v) from {{ ref('d') }})",
+        "functions/nested.sql": "{{ function('plus_b') }}(x)",
+        "tests/check_b.sql": "select 1 where {{ function('nested') }}(1) < 0",
+        "tests/check_b_d.sql": "select * from {{ ref('b') }} where {{ function('plus_d') }}(id) < 0",
+    }
+    for name in ("plus_b", "plus_d", "nested"):
+        files[f"functions/{name}.yml"] = FUNCTIONS_YML.replace("plus_b", name)
+    for path, content in files.items():
+        target = root / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+    result = _dbt(root, "parse", "--quiet")
+    assert result.success, result.exception
+    return root
+
+
+@pytest.mark.parametrize("selector", [None, "b d check_b check_b_d", "+check_b_d check_b"])
+@pytest.mark.parametrize("bundle", [False, True])
+def test_udf_test_dependencies_order_the_build_and_preserve_selection(udf_test_project, selector, bundle):
+    """The test of b gates d. The test reading both b and d must wait for d in either mode."""
+    project_manifest = json.loads((udf_test_project / "target/manifest.json").read_text(encoding="utf-8"))
+    selected = parse_selected_ids(_dbt_ls_output(udf_test_project, selector)) if selector else None
+    tasks = create_dbt_factory(bundle_tests=bundle).create_tasks(project_manifest, selected_ids=selected)
+    deps = {task["task_key"]: {dep["task_key"] for dep in task["depends_on"]} for task in tasks}
+
+    assert deps["check_b_d_test"] == {"b_model", "d_model"}
+    gate = "b_test" if bundle else "check_b_test"
+    assert deps[gate] == {"b_model"}
+    assert deps["d_model"] == ({gate} if bundle else {"b_model", gate})
+    assert _tests_run_by_bundled_commands(udf_test_project, tasks) == {"test.probe.check_b", "test.probe.check_b_d"}
+
+
+def test_udf_test_requires_its_single_parent_when_bundled(udf_test_project):
+    project_manifest = json.loads((udf_test_project / "target/manifest.json").read_text(encoding="utf-8"))
+    selected = parse_selected_ids(_dbt_ls_output(udf_test_project, "check_b"))
+    with pytest.raises(ValueError, match=r"tests of 'model\.probe\.b'"):
+        create_dbt_factory(bundle_tests=True).create_tasks(project_manifest, selected_ids=selected)
+
+
+@pytest.fixture(scope="module")
 def collision_project(tmp_path_factory) -> Path:
     """A project named `test`: a model's fqn `test.test.a` is also the unique id of the singular test `a`."""
     root = tmp_path_factory.mktemp("select_file_collision")

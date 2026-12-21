@@ -314,7 +314,7 @@ class DbtFactory:
             raise cls._dynamic_reference(node_info, select)
 
     @classmethod
-    def _test_selection_plan(cls, test_info: dict, peers: dict) -> _SelectionPlan:
+    def _test_selection_plan(cls, test_id: str, peers: dict) -> _SelectionPlan:
         """
         Builds an exact plan for one direct test task.
 
@@ -323,6 +323,8 @@ class DbtFactory:
         the parent's exact selector with the test selector under `cautious`, provided the conservative
         per-term expansion proof shows that the finished selector can run only the intended test.
         """
+        # dbt resolves selectors against the original manifest parents, including any function calls.
+        test_info = peers[test_id]
         select = cls._node_select(test_info)
         intended = cls._own_ids(test_info, peers)
         selected = set(cls._matching_ids(select, peers))
@@ -734,6 +736,7 @@ class DbtFactory:
         # All directly selectable resources participate in selector exactness and test selection-plan
         # checks, including sources even though no emitted command builds a source directly.
         peers = _SelectorIndex({**dbt_nodes, **dbt_unit_tests, **dbt_sources})
+        dbt_nodes = self._resolve_test_functions(dbt_nodes, dbt_functions)
 
         bundle = "test" in self.task_factories and self.bundle_tests
         bundled_tests: dict[str, list[tuple[str, dict]]] = {}
@@ -766,9 +769,6 @@ class DbtFactory:
                 resources_by_task_key={task_key: full_name for full_name, task_key in task_keys.items()},
             )
 
-        # Only the dependency edges of the emitted nodes are rewired, through every node that gets no task
-        # (a deselected one, or a user-defined function); gating and exactness read the original graph.
-        # Without a selection every task-bearing node is emitted, so only the task-less ones are walked through.
         tasks = self._build_resource_tasks(
             self._rewire_to_emitted(dbt_nodes, dbt_functions, frozenset(task_keys)),
             bundle,
@@ -859,15 +859,35 @@ class DbtFactory:
                     f"one task per test instead of bundling."
                 )
 
+    @staticmethod
+    def _resolve_test_functions(dbt_nodes: dict, dbt_functions: dict) -> dict:
+        """Resolve data-test inputs through nested functions for bundling, gating and task dependencies.
+
+        Stop at every non-function resource, even when deselected. A test's full set of inputs determines
+        whether it can gate a model or join a single-resource bundle.
+        """
+        if not dbt_functions:
+            return dbt_nodes
+        ancestry = SelectedAncestry({**dbt_nodes, **dbt_functions}, frozenset(dbt_nodes))
+        resolved = dbt_nodes.copy()
+        for full_name, info in dbt_nodes.items():
+            if info["resource_type"] != "test":
+                continue
+            dependencies = info.get("depends_on", {})
+            if any(dep in dbt_functions for dep in dependencies.get("nodes", [])):
+                resolved[full_name] = {
+                    **info,
+                    "depends_on": {**dependencies, "nodes": ancestry.dependencies_of(full_name)},
+                }
+        return resolved
+
     @classmethod
     def _rewire_to_emitted(cls, dbt_nodes: dict, dbt_functions: dict, emitted: frozenset[str]) -> dict:
         """
         Returns `dbt_nodes` with each emitted model, seed and snapshot depending on its nearest emitted
         ancestors (see `SelectedAncestry`). Nodes that are deselected, or selected but given no task, are
         walked through, and so are user-defined functions, which live outside `nodes` but can sit between two
-        models. Tests and unit tests keep their own dependencies: a dependency on a resource this job
-        does not build is dropped when tasks are resolved, as `dbt build` runs a test against whatever exists
-        for a resource it does not build.
+        models. Tests retain their resolved inputs and wait only for those this job builds.
         """
         ancestry = SelectedAncestry({**dbt_nodes, **dbt_functions}, emitted)
         rewired = dict(dbt_nodes)
@@ -1210,7 +1230,7 @@ class DbtFactory:
             task_key = task_keys[node_full_name]
             factory = self.task_factories[resource_type]
             if resource_type == "test":
-                plan = self._test_selection_plan(node_info, peers)
+                plan = self._test_selection_plan(node_full_name, peers)
                 task = cast(TestTaskFactory, factory).create_task(
                     plan.select,
                     node_info["name"],
@@ -1287,8 +1307,8 @@ class DbtFactory:
         """Builds and validates the deterministic selector groups for one test bundle."""
         selects_by_mode: dict[str, list[str]] = {}
         test_info_by_mode: dict[str, dict] = {}
-        for _, test_info in sorted(tests, key=lambda item: item[0]):
-            plan = cls._test_selection_plan(test_info, peers)
+        for test_id, test_info in sorted(tests, key=lambda item: item[0]):
+            plan = cls._test_selection_plan(test_id, peers)
             selects_by_mode.setdefault(plan.indirect_selection, []).append(plan.select)
             test_info_by_mode.setdefault(plan.indirect_selection, test_info)
         for mode, selects in selects_by_mode.items():
@@ -1310,7 +1330,7 @@ class DbtFactory:
         tasks: list[DbtTask] = []
         for test_full_name, test_info in sorted(standalone_tests, key=lambda item: item[0]):
             test_task_key = task_keys[test_full_name]
-            plan = self._test_selection_plan(test_info, peers)
+            plan = self._test_selection_plan(test_full_name, peers)
             tasks.append(
                 test_factory.create_task(
                     plan.select,
@@ -1345,7 +1365,7 @@ class DbtFactory:
         for unit_test_full_name, unit_test_info in sorted(dbt_unit_tests.items()):
             if unit_test_full_name not in task_keys:
                 continue
-            plan = self._test_selection_plan(unit_test_info, peers)
+            plan = self._test_selection_plan(unit_test_full_name, peers)
             tasks.append(
                 test_factory.create_task(
                     plan.select,

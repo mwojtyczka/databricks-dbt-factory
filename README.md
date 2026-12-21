@@ -382,7 +382,7 @@ The file is the output of `dbt ls --output json --output-keys unique_id`: one `{
 - Tasks for the listed models, seeds, snapshots, tests and unit tests. Other resources `dbt ls` lists, such as exposures and metrics, are ignored.
 - **Which tests run is dbt's decision.** `dbt ls` applies `--indirect-selection` (eager by default), so a test is listed when any of its resources is selected. Such a test runs after the resources this job builds, against whatever already exists for the others, as `dbt build` would. Use `dbt ls --indirect-selection cautious` to list a test only when all of its resources are selected.
 - **Ordering survives a deselected resource.** A selected resource depends on its nearest *selected* ancestors, so with `a -> b -> c` selected as `a c`, `c` still runs after `a`. This also holds when the deselected resource is a user-defined function, and in a run without a selection.
-- **User-defined functions are not deployed by the job.** `dbt ls --select +d` lists the function a model uses, but the generated job only follows the function's dependencies and runs no command to create or update it. Deploy the required version of each function separately, before the models that use it run.
+- **User-defined functions are not deployed by the job.** Deploy the required version of each function before the job runs. The factory follows function calls, including nested calls, to identify the resources a model or data test reads. A test that reads `b` directly and `d` through a function waits for both models when both are selected and runs as a standalone task even with `--bundle-tests`. A test that reads only `b` through a function gates downstream models like any other test of `b`. This can block downstream work that `dbt build` would run concurrently with that test.
 - **Known limitation: a test is not ordered through a deselected resource.** A test waits only for the resources it tests that are selected. With `a -> b` and a test of `b`, selected as `a` plus that test, the test does not wait for `a`, whereas `dbt build` would order it after `a`. It runs against whatever already exists for `b`. That matters when `b` is a view or an ephemeral model over `a`: a view reads `a` when the test queries it, and dbt compiles an ephemeral model into the test as a CTE that reads `a` directly. This holds in both modes, with one difference: in bundled mode a test with exactly one testable model, seed or snapshot parent is bundled under that parent, and omitting the parent is refused (see `--bundle-tests` below). Only the standalone tests, those with no testable parent or with several, such as a `relationships` test, can run concurrently with selected upstream models of a resource they test but that is not selected.
 - **Selector exactness is checked against the whole manifest.** Each task addresses its resource with a dbt selector that dbt resolves against the whole project at run time, so the factory proves it exact against every resource, selected or not.
 
@@ -620,17 +620,13 @@ more tests than models), bundling dramatically reduces end-to-end runtime by cut
 For a 100-model project with ~5 tests per model, that's ~500 test tasks collapsing to ~100 tasks —
 typically a large wall-clock win even when a few tasks need both selection modes.
 
-The factory classifies each dbt data-test node by the testable resources in its `depends_on`. Testable
-resources are models, seeds, snapshots, and sources:
+The factory classifies each data test by the distinct models, seeds, snapshots, and sources it reads directly or through user-defined functions.
 
 - **One testable parent** (most tests: `unique`, `not_null`, `accepted_values`, column-level
   checks, …) — bundled into one Databricks task per tested resource, with task key
   `<resource_name>_test` (e.g. `customers_test`). Unit tests join the bundle for their resolved model.
 
-- **Zero or multiple testable parents** — emitted as standalone tasks, one per test node. This includes
-  singular/custom tests that do not call `ref()` or `source()`, plus cross-resource tests such as
-  `relationships`. A multi-resource task depends on every referenced model, seed, or snapshot task.
-  Standalone tasks run alongside the bundles because no single resource owns them.
+- **Zero or multiple testable parents** — emitted as standalone tasks, one per test node. This includes tests with no resource inputs and cross-resource tests such as `relationships`. A multi-resource task depends on every referenced model, seed, or snapshot task.
 
 A resource's `<resource>_test` task contains the exact data-test and unit-test nodes assigned to that
 resource. The factory builds the same exact per-test selection plan used in per-test mode, groups those

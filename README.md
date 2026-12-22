@@ -701,6 +701,7 @@ project `target/`.
 Build the manifest and msgpack with the **exact same `dbt-databricks` version and parse context your
 tasks run**. If target, profile, vars, or environment can change the graph, build and deploy a separate
 pair for each context.
+The runner injects the msgpack only when its recorded dbt Core version matches the installed version. If the version is missing or differs, the task logs the reason and parses the project. The runner does not check the adapter version or parse context.
 Optionally add `--extra-dbt-command-options "--no-write-json --no-populate-cache"` to also skip JSON
 artifact writes and the warehouse relation-cache scan.
 

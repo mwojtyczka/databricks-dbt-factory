@@ -32,9 +32,11 @@ from collections.abc import Iterable, Sequence
 from pathlib import Path
 from types import SimpleNamespace
 
+import msgpack
 import pytest
 from dbt.contracts.graph.manifest import Manifest
 from dbt.parser.manifest import extended_mashumaro_encoder, extended_mashumuro_decoder
+from dbt.version import __version__ as dbt_version
 
 from databricks_dbt_factory.dbt_factory import DbtFactory
 from databricks_dbt_factory.utils import build_task_key_maps
@@ -2695,6 +2697,7 @@ def test_shipped_runner_injects_manifest_and_resolves_factory_selector(
     [
         pytest.param(None, False, id="missing"),
         pytest.param(b"not a dbt msgpack artifact", True, id="corrupt"),
+        pytest.param(b"\x81", True, id="truncated-map"),
     ],
 )
 def test_shipped_runner_falls_back_to_live_parse_when_manifest_is_unavailable(
@@ -2724,6 +2727,98 @@ def test_shipped_runner_falls_back_to_live_parse_when_manifest_is_unavailable(
     assert namespace["runner"].manifest is None
     assert _runner_result_ids(namespace) == (unique_id,)
     assert (fallback_message in output) is expects_fallback_message
+    if expects_fallback_message:
+        assert output.split(fallback_message, 1)[1].splitlines()[0].strip()
+
+
+def _record_another_dbt_version(serialized: dict) -> None:
+    serialized["metadata"]["dbt_version"] = "1.9.0"
+
+
+def _drop_the_recorded_dbt_version(serialized: dict) -> None:
+    del serialized["metadata"]["dbt_version"]
+
+
+def _drop_the_metadata(serialized: dict) -> None:
+    del serialized["metadata"]
+
+
+@pytest.mark.parametrize(
+    ("damage", "expected_message"),
+    [
+        pytest.param(
+            _record_another_dbt_version,
+            f"was built by dbt 1.9.0, but this task runs dbt {dbt_version}",
+            id="other-version",
+        ),
+        pytest.param(_drop_the_recorded_dbt_version, "records no dbt version", id="no-recorded-version"),
+        pytest.param(_drop_the_metadata, "records no dbt version", id="no-metadata"),
+    ],
+)
+def test_shipped_runner_parses_instead_of_injecting_an_artifact_that_does_not_record_this_dbt(
+    tmp_path, monkeypatch, capsys, damage, expected_message
+):
+    """
+    dbt refuses a `partial_parse.msgpack` from another dbt version when it reads the file itself ("Unable to
+    do partial parsing because of a version mismatch", checked on dbt-core 1.12.0), but a manifest handed
+    to `dbtRunner` skips that check. The runner therefore reads the version the artifact records and parses
+    unless it is the installed one.
+
+    The version is read from the serialized map: `Manifest.from_msgpack` reports the installed version for
+    an artifact with no `dbt_version` or no `metadata`, so the decoded manifest cannot tell. The artifact
+    here knows only `legacy` and the live project only `new`, so the runner resolving `new` shows that it
+    parsed the project instead of running against the stale artifact.
+    """
+    _write_project(tmp_path, {"legacy.sql": MODEL_SQL})
+    _parse(tmp_path)
+    artifact = tmp_path / "target" / "partial_parse.msgpack"
+    serialized = msgpack.unpackb(artifact.read_bytes(), raw=False, strict_map_key=False)
+    damage(serialized)
+    artifact.write_bytes(msgpack.packb(serialized, use_bin_type=True))
+    (tmp_path / "models" / "legacy.sql").unlink()
+    (tmp_path / "models" / "new.sql").write_text(MODEL_SQL, encoding="utf-8")
+
+    namespace = _run_shipped_notebook(monkeypatch, tmp_path, ("new",))
+    output = capsys.readouterr().out
+
+    assert namespace["runner"].manifest is None
+    assert _runner_result_ids(namespace) == ("model.probe.new",)
+    assert "[dbt-factory] manifest injection unavailable, falling back to dbt parse:" in output
+    assert expected_message in output
+
+
+def test_shipped_runner_injects_a_manifest_larger_than_100_mib(tmp_path, monkeypatch):
+    """A matching artifact larger than msgpack's default buffer must still skip the live parse."""
+    mib = 1024 * 1024
+    sql = f"select 1 as id /*{'x' * mib}*/"
+    _write_project(tmp_path, {f"model_{i}.sql": sql for i in range(101)})
+    result = _dbt(tmp_path, "parse", "--quiet", "--no-write-json")
+    assert result.success, result.exception
+    assert (tmp_path / "target" / "partial_parse.msgpack").stat().st_size > 100 * mib
+
+    namespace = _execute_shipped_notebook(
+        monkeypatch, tmp_path, "dbt ls --quiet --no-write-json --select model_0 --output json --output-keys unique_id"
+    )
+
+    assert namespace["runner"].manifest is not None
+    assert _runner_result_ids(namespace) == ("model.probe.model_0",)
+
+
+def test_shipped_runner_injects_a_manifest_built_by_the_installed_dbt(tmp_path, monkeypatch):
+    """The version check must not turn the common case into a parse."""
+    _write_project(tmp_path, {"orders.sql": MODEL_SQL})
+    manifest = _parse(tmp_path)
+    unique_id = "model.probe.orders"
+    selectors = _run_selectors_for(manifest, unique_id)
+    built = Manifest.from_msgpack(
+        (tmp_path / "target" / "partial_parse.msgpack").read_bytes(), decoder=extended_mashumuro_decoder
+    )
+    assert built.metadata.dbt_version == dbt_version
+
+    namespace = _run_shipped_notebook(monkeypatch, tmp_path, selectors)
+
+    assert namespace["runner"].manifest is not None
+    assert _runner_result_ids(namespace) == (unique_id,)
 
 
 MICROBATCH_SQL = """\

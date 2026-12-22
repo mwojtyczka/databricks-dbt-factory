@@ -6,7 +6,7 @@ from typing import cast
 
 from databricks_dbt_factory.dbt_task import DbtTask
 from databricks_dbt_factory.job_partition import JobPartition, TaskPlacement, partition_tasks
-from databricks_dbt_factory.selection import SelectedAncestry
+from databricks_dbt_factory.selection import SelectedAncestry, is_enabled, validate_selected_ids
 from databricks_dbt_factory.task_factory import TaskFactory, TestTaskFactory
 from databricks_dbt_factory.utils import DYNAMIC_VALUE_REFERENCE, MAX_JOB_TASKS, build_task_key_maps
 
@@ -314,7 +314,7 @@ class DbtFactory:
             raise cls._dynamic_reference(node_info, select)
 
     @classmethod
-    def _test_selection_plan(cls, test_info: dict, peers: dict) -> _SelectionPlan:
+    def _test_selection_plan(cls, test_id: str, peers: dict) -> _SelectionPlan:
         """
         Builds an exact plan for one direct test task.
 
@@ -323,6 +323,8 @@ class DbtFactory:
         the parent's exact selector with the test selector under `cautious`, provided the conservative
         per-term expansion proof shows that the finished selector can run only the intended test.
         """
+        # dbt resolves selectors against the original manifest parents, including any function calls.
+        test_info = peers[test_id]
         select = cls._node_select(test_info)
         intended = cls._own_ids(test_info, peers)
         selected = set(cls._matching_ids(select, peers))
@@ -719,16 +721,22 @@ class DbtFactory:
             the placement of each by task key.
 
         Raises:
-            ValueError: If the selection names nothing the factory builds a task for, or (when bundling)
-                selects the tests of a resource it does not select.
+            ValueError: If the selection lists an id that is not an enabled entry of the manifest, names
+                nothing the factory builds a task for, or (when bundling) selects the tests of a resource
+                it does not select.
         """
+        if selected is not None:
+            validate_selected_ids(selected, dbt_manifest)
         dbt_nodes = self._enabled_only(dbt_manifest.get("nodes", {}))
+        # User-defined functions get no task, but a model can depend on another through one.
+        dbt_functions = self._enabled_only(dbt_manifest.get("functions", {}))
         dbt_sources = self._enabled_only(dbt_manifest.get("sources", {}))
         dbt_unit_tests = self._enabled_only(dbt_manifest.get("unit_tests", {}))
 
         # All directly selectable resources participate in selector exactness and test selection-plan
         # checks, including sources even though no emitted command builds a source directly.
         peers = _SelectorIndex({**dbt_nodes, **dbt_unit_tests, **dbt_sources})
+        dbt_nodes = self._resolve_test_functions(dbt_nodes, dbt_functions)
 
         bundle = "test" in self.task_factories and self.bundle_tests
         bundled_tests: dict[str, list[tuple[str, dict]]] = {}
@@ -757,14 +765,12 @@ class DbtFactory:
             indexed_tests = self._index_tests_by_resource(dbt_nodes, dbt_sources, dbt_unit_tests, task_keys)
             gating = _Gating(
                 tests=indexed_tests,
-                ancestors=self._compute_ancestors(dbt_nodes, dbt_sources) if indexed_tests else {},
+                ancestors=self._compute_ancestors(dbt_nodes, dbt_sources, dbt_functions) if indexed_tests else {},
                 resources_by_task_key={task_key: full_name for full_name, task_key in task_keys.items()},
             )
 
-        # Only the dependency edges of the emitted nodes are rewired, through every node that gets no task;
-        # gating and exactness keep reading the original graph.
         tasks = self._build_resource_tasks(
-            dbt_nodes if selected is None else self._rewire_to_emitted(dbt_nodes, frozenset(task_keys)),
+            self._rewire_to_emitted(dbt_nodes, dbt_functions, frozenset(task_keys)),
             bundle,
             task_keys,
             bundled_test_keys,
@@ -853,16 +859,37 @@ class DbtFactory:
                     f"one task per test instead of bundling."
                 )
 
+    @staticmethod
+    def _resolve_test_functions(dbt_nodes: dict, dbt_functions: dict) -> dict:
+        """Resolve data-test inputs through nested functions for bundling, gating and task dependencies.
+
+        Stop at every non-function resource, even when deselected. A test's full set of inputs determines
+        whether it can gate a model or join a single-resource bundle.
+        """
+        if not dbt_functions:
+            return dbt_nodes
+        ancestry = SelectedAncestry({**dbt_nodes, **dbt_functions}, frozenset(dbt_nodes))
+        resolved = dbt_nodes.copy()
+        for full_name, info in dbt_nodes.items():
+            if info["resource_type"] != "test":
+                continue
+            dependencies = info.get("depends_on", {})
+            if any(dep in dbt_functions for dep in dependencies.get("nodes", [])):
+                resolved[full_name] = {
+                    **info,
+                    "depends_on": {**dependencies, "nodes": ancestry.dependencies_of(full_name)},
+                }
+        return resolved
+
     @classmethod
-    def _rewire_to_emitted(cls, dbt_nodes: dict, emitted: frozenset[str]) -> dict:
+    def _rewire_to_emitted(cls, dbt_nodes: dict, dbt_functions: dict, emitted: frozenset[str]) -> dict:
         """
         Returns `dbt_nodes` with each emitted model, seed and snapshot depending on its nearest emitted
         ancestors (see `SelectedAncestry`). Nodes that are deselected, or selected but given no task, are
-        walked through. Tests and unit tests keep their own dependencies: a dependency on a resource this job
-        does not build is dropped when tasks are resolved, as `dbt build` runs a test against whatever exists
-        for a resource it does not build.
+        walked through, and so are user-defined functions, which live outside `nodes` but can sit between two
+        models. Tests retain their resolved inputs and wait only for those this job builds.
         """
-        ancestry = SelectedAncestry(dbt_nodes, emitted)
+        ancestry = SelectedAncestry({**dbt_nodes, **dbt_functions}, emitted)
         rewired = dict(dbt_nodes)
         for full_name in emitted:
             info = dbt_nodes.get(full_name)
@@ -907,11 +934,7 @@ class DbtFactory:
         map, the bundling classification and the dependency graph working from one view of the
         manifest. Confirmed against dbt 1.12.0.
         """
-        return {
-            full_name: info
-            for full_name, info in entries.items()
-            if (info.get("config") or {}).get("enabled") is not False
-        }
+        return {full_name: info for full_name, info in entries.items() if is_enabled(info)}
 
     def _node_gets_own_task(self, full_name: str, node_info: dict, bundle: bool, standalone_test_ids: set[str]) -> bool:
         """
@@ -943,7 +966,7 @@ class DbtFactory:
                 emitted.append(full_name)
         return emitted
 
-    def _compute_ancestors(self, dbt_nodes: dict, dbt_sources: dict) -> dict[str, set[str]]:
+    def _compute_ancestors(self, dbt_nodes: dict, dbt_sources: dict, dbt_functions: dict) -> dict[str, set[str]]:
         """
         Maps each testable resource's full name to the set of resources it transitively depends
         on (not including itself). Used in per-test mode to decide whether a test can safely
@@ -952,7 +975,8 @@ class DbtFactory:
         transitively. Otherwise adding `T` would create a cycle (since `T` depends on each
         ref, and some ref might depend on `N`).
         """
-        resources = {**dbt_nodes, **dbt_sources}
+        # User-defined functions get no task but can sit between two models, so a model's ancestors run through them.
+        resources = {**dbt_nodes, **dbt_sources, **dbt_functions}
         dependencies: dict[str, set[str]] = {}
         dependents: dict[str, list[str]] = {full_name: [] for full_name in resources}
         for full_name, info in resources.items():
@@ -1206,7 +1230,7 @@ class DbtFactory:
             task_key = task_keys[node_full_name]
             factory = self.task_factories[resource_type]
             if resource_type == "test":
-                plan = self._test_selection_plan(node_info, peers)
+                plan = self._test_selection_plan(node_full_name, peers)
                 task = cast(TestTaskFactory, factory).create_task(
                     plan.select,
                     node_info["name"],
@@ -1283,8 +1307,8 @@ class DbtFactory:
         """Builds and validates the deterministic selector groups for one test bundle."""
         selects_by_mode: dict[str, list[str]] = {}
         test_info_by_mode: dict[str, dict] = {}
-        for _, test_info in sorted(tests, key=lambda item: item[0]):
-            plan = cls._test_selection_plan(test_info, peers)
+        for test_id, test_info in sorted(tests, key=lambda item: item[0]):
+            plan = cls._test_selection_plan(test_id, peers)
             selects_by_mode.setdefault(plan.indirect_selection, []).append(plan.select)
             test_info_by_mode.setdefault(plan.indirect_selection, test_info)
         for mode, selects in selects_by_mode.items():
@@ -1306,7 +1330,7 @@ class DbtFactory:
         tasks: list[DbtTask] = []
         for test_full_name, test_info in sorted(standalone_tests, key=lambda item: item[0]):
             test_task_key = task_keys[test_full_name]
-            plan = self._test_selection_plan(test_info, peers)
+            plan = self._test_selection_plan(test_full_name, peers)
             tasks.append(
                 test_factory.create_task(
                     plan.select,
@@ -1341,7 +1365,7 @@ class DbtFactory:
         for unit_test_full_name, unit_test_info in sorted(dbt_unit_tests.items()):
             if unit_test_full_name not in task_keys:
                 continue
-            plan = self._test_selection_plan(unit_test_info, peers)
+            plan = self._test_selection_plan(unit_test_full_name, peers)
             tasks.append(
                 test_factory.create_task(
                     plan.select,

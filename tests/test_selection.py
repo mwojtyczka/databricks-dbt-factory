@@ -22,8 +22,22 @@ def test_parse_reads_dbt_ls_json_lines():
     assert parse_selected_ids(text) == {"model.pkg.a", "test.pkg.not_null_a_id.c1cebc1440", "unit_test.pkg.a.ut_a"}
 
 
-def test_parse_accepts_bare_ids_and_ignores_blank_lines():
-    assert parse_selected_ids("model.pkg.a\n\n  model.pkg.b  \n") == {"model.pkg.a", "model.pkg.b"}
+def test_parse_ignores_blank_lines():
+    assert parse_selected_ids(_lines("model.pkg.a") + "\n  \n" + _lines("model.pkg.b")) == {
+        "model.pkg.a",
+        "model.pkg.b",
+    }
+
+
+@pytest.mark.parametrize("line", ["model.pkg.a", "test.test.a"])
+def test_parse_refuses_a_bare_name_because_dbts_default_output_can_equal_a_unique_id(line):
+    """
+    `dbt ls` prints a model's fqn by default. In a project named `test`, `models/test/a.sql` prints
+    `test.test.a`, which is also the unique id of the singular test `tests/a.sql` (checked on dbt-core 1.12.0).
+    Only `--output json` says which resource a line names.
+    """
+    with pytest.raises(ValueError, match=r"line 1.*--output json"):
+        parse_selected_ids(line + "\n")
 
 
 def test_parse_rejects_dbt_log_lines_and_names_the_remedy():
@@ -66,7 +80,7 @@ def test_parse_rejects_an_empty_selection():
 def test_validate_rejects_ids_absent_from_the_manifest_and_names_them():
     manifest = {"nodes": {"model.pkg.a": {}}}
 
-    with pytest.raises(ValueError, match=r"not in the manifest.*model\.pkg\.gone"):
+    with pytest.raises(ValueError, match=r"not enabled in the manifest.*model\.pkg\.gone"):
         validate_selected_ids(frozenset({"model.pkg.a", "model.pkg.gone"}), manifest)
 
 
@@ -80,6 +94,7 @@ def test_validate_rejects_ids_absent_from_the_manifest_and_names_them():
         ("metrics", "metric.pkg.revenue"),
         ("semantic_models", "semantic_model.pkg.orders"),
         ("saved_queries", "saved_query.pkg.q"),
+        ("functions", "function.pkg.double_it"),
     ],
 )
 def test_validate_accepts_an_id_from_any_manifest_section(section, unique_id):
@@ -104,8 +119,21 @@ def test_validate_refuses_an_id_the_manifest_only_lists_as_disabled():
     """`dbt ls` never lists a disabled resource, so such an id means the file and the manifest disagree."""
     manifest = {"nodes": {}, "disabled": {"model.pkg.off": [{}]}}
 
-    with pytest.raises(ValueError, match=r"not in the manifest.*model\.pkg\.off"):
+    with pytest.raises(ValueError, match=r"not enabled in the manifest.*model\.pkg\.off"):
         validate_selected_ids(frozenset({"model.pkg.off"}), manifest)
+
+
+@pytest.mark.parametrize("section", ["nodes", "sources", "unit_tests", "functions"])
+def test_validate_refuses_an_id_whose_entry_is_disabled(section):
+    """dbt can leave a disabled entry in its section; `dbt ls` never lists it and the factory never builds it."""
+    manifest = {section: {"x.pkg.off": {"config": {"enabled": False}}}}
+
+    with pytest.raises(ValueError, match=r"not enabled in the manifest.*x\.pkg\.off"):
+        validate_selected_ids(frozenset({"x.pkg.off"}), manifest)
+
+
+def test_validate_accepts_an_entry_without_a_config():
+    validate_selected_ids(frozenset({"model.pkg.a"}), {"nodes": {"model.pkg.a": {}}})
 
 
 def _nodes(**dependencies: list[str]) -> dict:
@@ -171,7 +199,7 @@ def test_read_selected_ids_reports_a_missing_file_by_path(tmp_path):
     missing = tmp_path / "selected.json"
 
     with pytest.raises(FileNotFoundError, match="selected.json"):
-        read_selected_ids(str(missing), {"nodes": {}})
+        read_selected_ids(str(missing))
 
 
 def test_read_selected_ids_reports_a_directory_by_path(tmp_path):
@@ -179,7 +207,7 @@ def test_read_selected_ids_reports_a_directory_by_path(tmp_path):
     directory.mkdir()
 
     with pytest.raises(ValueError, match=r"Cannot read the selection file .*selected_dir"):
-        read_selected_ids(str(directory), {"nodes": {}})
+        read_selected_ids(str(directory))
 
 
 def test_read_selected_ids_reports_an_unreadable_file_by_path(tmp_path):
@@ -190,7 +218,7 @@ def test_read_selected_ids_reports_an_unreadable_file_by_path(tmp_path):
         if os.access(selected, os.R_OK):
             pytest.skip("file permissions are not enforced for this user")
         with pytest.raises(ValueError, match=r"Cannot read the selection file .*selected\.json"):
-            read_selected_ids(str(selected), {"nodes": {"model.pkg.a": {}}})
+            read_selected_ids(str(selected))
     finally:
         selected.chmod(0o600)
 
@@ -200,11 +228,19 @@ def test_read_selected_ids_names_the_encoding_when_the_file_is_not_utf8(tmp_path
     selected.write_bytes(_lines("model.pkg.a").encode("utf-16"))
 
     with pytest.raises(ValueError, match=r"selected\.json is not UTF-8 text"):
-        read_selected_ids(str(selected), {"nodes": {"model.pkg.a": {}}})
+        read_selected_ids(str(selected))
 
 
-def test_read_selected_ids_returns_validated_ids(tmp_path):
+def test_read_selected_ids_returns_the_ids(tmp_path):
     selected = tmp_path / "selected.json"
     selected.write_text(_lines("model.pkg.a"), encoding="utf-8")
 
-    assert read_selected_ids(str(selected), {"nodes": {"model.pkg.a": {}}}) == {"model.pkg.a"}
+    assert read_selected_ids(str(selected)) == {"model.pkg.a"}
+
+
+def test_read_selected_ids_does_not_check_the_manifest(tmp_path):
+    """The factory validates against the manifest once, for the CLI and library alike; reading only parses."""
+    selected = tmp_path / "selected.json"
+    selected.write_text(_lines("model.pkg.not_in_any_manifest"), encoding="utf-8")
+
+    assert read_selected_ids(str(selected)) == {"model.pkg.not_in_any_manifest"}

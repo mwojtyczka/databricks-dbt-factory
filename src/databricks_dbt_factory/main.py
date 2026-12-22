@@ -181,7 +181,7 @@ def _prepare_generated_artifacts(
     # `is not None` (not truthiness) so a provided-but-empty path is rejected as a missing file rather
     # than silently generating the full job. Selection applies before partitioning, so `--split-by-tag`
     # splits the selected subset.
-    selected_ids = read_selected_ids(args.select_file, manifest) if args.select_file is not None else None
+    selected_ids = read_selected_ids(args.select_file) if args.select_file is not None else None
     if args.split_by_tag:
         generated = factory.create_partitions(manifest, args.split_by_tag, selected_ids)
     else:

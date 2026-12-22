@@ -249,8 +249,8 @@ def test_bundled_test_with_both_modes_and_deps_emits_three_commands():
 
 def test_bundle_mode_model_depending_on_single_resource_test_does_not_raise(dbt_factory_bundled):
     # In bundle mode, single-resource test nodes fold into their resource's bundled task and get no
-    # task key of their own. A model that lists such a test in its `depends_on` drops that unkeyed
-    # dep during resolution.
+    # task key of their own. A model that lists such a test in its `depends_on` is rewired through it
+    # to the bundle that runs the test, rather than raising on the unkeyed dependency.
     nodes = dict(
         [
             _model("pkg", "customers"),
@@ -262,7 +262,7 @@ def test_bundle_mode_model_depending_on_single_resource_test_does_not_raise(dbt_
     tasks = dbt_factory_bundled.create_tasks({"nodes": nodes})
     by_key = {t["task_key"]: t for t in tasks}
 
-    assert by_key["orders_model"]["depends_on"] == []
+    assert by_key["orders_model"]["depends_on"] == [{"task_key": "customers_test"}]
 
 
 def test_tests_on_seed_produce_task_and_gate_downstream(dbt_factory_bundled):
@@ -543,11 +543,11 @@ def test_first_frontier_union_caches_eligible_tests_for_converging_dependencies(
     compute_ancestors = dbt_factory._compute_ancestors  # pylint: disable=protected-access
     tracked_ancestors: dict[str, _IterationCountingSet] = {}
 
-    def compute_tracked_ancestors(dbt_nodes: dict, dbt_sources: dict) -> dict[str, set[str]]:
+    def compute_tracked_ancestors(dbt_nodes: dict, dbt_sources: dict, dbt_functions: dict) -> dict[str, set[str]]:
         tracked_ancestors.update(
             {
                 resource: _IterationCountingSet(ancestors)
-                for resource, ancestors in compute_ancestors(dbt_nodes, dbt_sources).items()
+                for resource, ancestors in compute_ancestors(dbt_nodes, dbt_sources, dbt_functions).items()
             }
         )
         return dict(tracked_ancestors)

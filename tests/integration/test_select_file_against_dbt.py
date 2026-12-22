@@ -61,11 +61,22 @@ unit_tests:
       rows: [{id: 1}]
 """
 
-# a -> b -> c, plus a model on a source and a singular test over b.
+FUNCTIONS_YML = """\
+functions:
+  - name: plus_b
+    arguments:
+      - name: x
+        data_type: int
+    returns:
+      data_type: int
+"""
+
+# a -> b -> c, plus a model on a source, a singular test over b, and b -> plus_b (a UDF) -> d.
 MODELS = {
     "a.sql": "select 1 as id\n",
     "b.sql": "select * from {{ ref('a') }}\n",
     "c.sql": "select * from {{ ref('b') }}\n",
+    "d.sql": "select {{ function('plus_b') }}(1) as v\n",
     "staging/s.sql": "select * from {{ source('raw', 't') }}\n",
 }
 
@@ -84,6 +95,9 @@ def project(tmp_path_factory) -> Path:
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(sql, encoding="utf-8")
     (root / "models" / "schema.yml").write_text(SCHEMA_YML, encoding="utf-8")
+    (root / "functions").mkdir()
+    (root / "functions" / "plus_b.sql").write_text("x + (select count(*) from {{ ref('b') }})\n", encoding="utf-8")
+    (root / "functions" / "schema.yml").write_text(FUNCTIONS_YML, encoding="utf-8")
     (root / "tests").mkdir()
     (root / "tests" / "singular_b.sql").write_text("select * from {{ ref('b') }} where 1 = 0\n", encoding="utf-8")
     result = _dbt(root, "parse", "--quiet")
@@ -183,6 +197,131 @@ def test_ordering_survives_a_deselected_model(project, manifest):
 
     c_task = next(task for task in tasks if task["task_key"] == "c_model")
     assert "a_model" in {dep["task_key"] for dep in c_task["depends_on"]}
+
+
+@pytest.mark.parametrize("selector", ["+d", "b d"])
+def test_ordering_survives_a_user_defined_function_between_two_models(project, manifest, selector):
+    """
+    `b -> plus_b (a UDF) -> d`: dbt lists `function.*` ids and the function sits between the two models.
+
+    `d` waits for `b` and for every selected test of `b`, as `dbt build --select 'b d'` skips `d` when one
+    of those tests fails (checked on dbt-core 1.12.8 with DuckDB).
+    """
+    selected = parse_selected_ids(_dbt_ls_output(project, selector))
+    validate_selected_ids(selected, manifest)
+    tests_of_b = {
+        unique_id
+        for unique_id in selected
+        if manifest["nodes"].get(unique_id, {}).get("resource_type") == "test"
+        and {
+            dependency
+            for dependency in manifest["nodes"][unique_id]["depends_on"]["nodes"]
+            if dependency.startswith(("model.", "seed.", "snapshot.", "source."))
+        }
+        == {"model.probe.b"}
+    }
+    assert tests_of_b, "the fixture must select a test of `b`"
+    test_keys, _ = build_task_key_maps(sorted(tests_of_b), [])
+
+    tasks = create_dbt_factory().create_tasks(manifest, selected_ids=selected)
+
+    d_task = next(task for task in tasks if task["task_key"] == "d_model")
+    assert {dep["task_key"] for dep in d_task["depends_on"]} >= {"b_model", *test_keys.values()}
+
+
+def test_dbt_lists_a_user_defined_function_in_a_selection(project, manifest):
+    """The `functions` manifest section is one `dbt ls` selects from, so a selection holding one is valid."""
+    selected = parse_selected_ids(_dbt_ls_output(project, "+d"))
+
+    assert "function.probe.plus_b" in selected
+    validate_selected_ids(selected, manifest)
+
+
+@pytest.fixture(scope="module")
+def udf_test_project(tmp_path_factory) -> Path:
+    """The mixed test reads b directly and d through a function. The other test reaches b through two functions."""
+    root = tmp_path_factory.mktemp("udf_tests")
+    files = {
+        "dbt_project.yml": 'name: probe\nprofile: probe\nversion: "1.0"\nconfig-version: 2\n',
+        "profiles.yml": PROFILES,
+        "models/b.sql": "select 1 as id",
+        "models/d.sql": "select {{ function('plus_b') }}(1) as v",
+        "functions/plus_b.sql": "x + (select count(*) from {{ ref('b') }})",
+        "functions/plus_d.sql": "x + (select min(v) from {{ ref('d') }})",
+        "functions/nested.sql": "{{ function('plus_b') }}(x)",
+        "tests/check_b.sql": "select 1 where {{ function('nested') }}(1) < 0",
+        "tests/check_b_d.sql": "select * from {{ ref('b') }} where {{ function('plus_d') }}(id) < 0",
+    }
+    for name in ("plus_b", "plus_d", "nested"):
+        files[f"functions/{name}.yml"] = FUNCTIONS_YML.replace("plus_b", name)
+    for path, content in files.items():
+        target = root / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+    result = _dbt(root, "parse", "--quiet")
+    assert result.success, result.exception
+    return root
+
+
+@pytest.mark.parametrize("selector", [None, "b d check_b check_b_d", "+check_b_d check_b"])
+@pytest.mark.parametrize("bundle", [False, True])
+def test_udf_test_dependencies_order_the_build_and_preserve_selection(udf_test_project, selector, bundle):
+    """The test of b gates d. The test reading both b and d must wait for d in either mode."""
+    project_manifest = json.loads((udf_test_project / "target/manifest.json").read_text(encoding="utf-8"))
+    selected = parse_selected_ids(_dbt_ls_output(udf_test_project, selector)) if selector else None
+    tasks = create_dbt_factory(bundle_tests=bundle).create_tasks(project_manifest, selected_ids=selected)
+    deps = {task["task_key"]: {dep["task_key"] for dep in task["depends_on"]} for task in tasks}
+
+    assert deps["check_b_d_test"] == {"b_model", "d_model"}
+    gate = "b_test" if bundle else "check_b_test"
+    assert deps[gate] == {"b_model"}
+    assert deps["d_model"] == ({gate} if bundle else {"b_model", gate})
+    assert _tests_run_by_bundled_commands(udf_test_project, tasks) == {"test.probe.check_b", "test.probe.check_b_d"}
+
+
+def test_udf_test_requires_its_single_parent_when_bundled(udf_test_project):
+    project_manifest = json.loads((udf_test_project / "target/manifest.json").read_text(encoding="utf-8"))
+    selected = parse_selected_ids(_dbt_ls_output(udf_test_project, "check_b"))
+    with pytest.raises(ValueError, match=r"tests of 'model\.probe\.b'"):
+        create_dbt_factory(bundle_tests=True).create_tasks(project_manifest, selected_ids=selected)
+
+
+@pytest.fixture(scope="module")
+def collision_project(tmp_path_factory) -> Path:
+    """A project named `test`: a model's fqn `test.test.a` is also the unique id of the singular test `a`."""
+    root = tmp_path_factory.mktemp("select_file_collision")
+    (root / "dbt_project.yml").write_text(
+        'name: test\nprofile: probe\nversion: "1.0"\nconfig-version: 2\nmodel-paths: ["models"]\n'
+        'test-paths: ["tests"]\n',
+        encoding="utf-8",
+    )
+    (root / "profiles.yml").write_text(PROFILES, encoding="utf-8")
+    (root / "models" / "test").mkdir(parents=True)
+    (root / "models" / "test" / "a.sql").write_text("select 1 as id\n", encoding="utf-8")
+    (root / "tests").mkdir()
+    (root / "tests" / "a.sql").write_text("select * from {{ ref('a') }} where 1 = 0\n", encoding="utf-8")
+    result = _dbt(root, "parse", "--quiet")
+    assert result.success, f"dbt could not parse the generated project: {result.exception}"
+    return root
+
+
+def test_dbts_default_output_for_a_model_can_equal_the_unique_id_of_a_test(collision_project):
+    """Why the file must be JSON: the plain line for the model names a different resource, a test."""
+    plain = _dbt(collision_project, "ls", "--quiet", "--resource-type", "model")
+    assert plain.success
+    assert plain.result == ["test.test.a"]
+    nodes = json.loads((collision_project / "target" / "manifest.json").read_text(encoding="utf-8"))["nodes"]
+    assert nodes["model.test.a"]["resource_type"] == "model"
+    assert nodes["test.test.a"]["resource_type"] == "test"
+
+    with pytest.raises(ValueError, match=r"line 1.*--output json"):
+        parse_selected_ids("\n".join(plain.result) + "\n")
+
+
+def test_json_output_names_the_model_and_not_the_colliding_test(collision_project):
+    selected = parse_selected_ids(_dbt_ls_output(collision_project, "resource_type:model", indirect_selection="empty"))
+
+    assert selected == {"model.test.a"}
 
 
 def _test_selectors(tasks: list[dict]) -> list[tuple[str, str | None]]:

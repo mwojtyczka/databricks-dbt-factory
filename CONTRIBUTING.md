@@ -22,8 +22,9 @@ re-resolving (`UV_FROZEN=1`), so changing `[dependency-groups]` or `[project].de
 has no effect until you run `make lock-dependencies` and commit the updated lock. That target only considers
 releases at least 7 days old, and rewrites the registry and download URLs to public PyPI so the lock is the
 same whether you resolved it behind an internal proxy or not. Do not run bare `uv lock` and commit the result.
-`make lock-upgrade-dbt` moves only dbt to the newest release the version ranges allow; the nightly workflow
-does this before running the tests so selector behaviour is checked against current dbt.
+dbt (`dbt-core`, `dbt-databricks`) is pinned to exact versions in `pyproject.toml`, because the selector
+integration tests assert what that dbt's matcher does. To move it, edit both pins, run `make lock-dependencies`,
+run `make integration`, and note the dbt version you verified against in the commit.
 
 Before every commit, apply the consistent formatting of the code, as we want our codebase look consistent:
 ```shell

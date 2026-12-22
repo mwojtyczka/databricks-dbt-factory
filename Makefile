@@ -1,6 +1,6 @@
 # Run from the committed uv.lock without re-resolving. UV_FROZEN skips resolution entirely, which is
 # required because the committed lock names the public PyPI hosts while the index actually used may be
-# an internal proxy. Change the lock only with `make lock-dependencies` / `make lock-upgrade-dbt`.
+# an internal proxy. Change the lock only with `make lock-dependencies`.
 export UV_FROZEN := 1
 
 UV_RUN := uv run
@@ -10,6 +10,8 @@ UV_RUN := uv run
 # verifiable everywhere. The registry index and every per-package "/packages/..." download URL are
 # rewritten, and "size" is dropped because a private proxy never reports it.
 NORMALIZE_LOCK = perl -pi -e 's|registry = "https://[^"]*"|registry = "https://pypi.org/simple"|g; s|url = "https://[^/"]+/packages/|url = "https://files.pythonhosted.org/packages/|g; s|, size = \d+||g' uv.lock
+
+.PHONY: all clean dev lock-dependencies lint fmt test integration coverage build
 
 all: clean dev lint fmt test integration coverage
 
@@ -24,13 +26,6 @@ dev:
 lock-dependencies: export UV_FROZEN := 0
 lock-dependencies:
 	uv lock --exclude-newer "7 days"
-	$(NORMALIZE_LOCK)
-
-# Move only dbt to the newest release pyproject.toml allows. No age cut-off: the nightly run exists to
-# see a new dbt release as soon as it is out.
-lock-upgrade-dbt: export UV_FROZEN := 0
-lock-upgrade-dbt:
-	uv lock --upgrade-package dbt-core --upgrade-package dbt-databricks
 	$(NORMALIZE_LOCK)
 
 lint:

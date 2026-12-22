@@ -66,17 +66,18 @@ dev = [
   # dbt itself, so tests/integration/test_selector_against_dbt.py can verify every generated
   # `--select` against the real matcher instead of against our model of it. Not a runtime
   # dependency: the factory only reads a manifest dbt has already produced.
-  # Deliberately loose: these tests assert what dbt's live matcher does, so the nightly run
-  # refreshes dbt in the lock (`make lock-upgrade-dbt`) — a selector that stops being exact in a
-  # later dbt should fail there rather than be masked by a pin. Note the dbt version you verified
-  # against in the commit.
-  "dbt-core~=1.12",
-  "dbt-databricks~=1.11",
+  # Pinned exactly: these tests assert what dbt's live matcher does, so the dbt they run against
+  # must only change deliberately. To move it, edit these pins, run `make lock-dependencies`, and
+  # note the dbt version you verified against in the commit.
+  "dbt-core==1.12.7",
+  "dbt-databricks==1.13.1",
   "types-PyYAML~=6.0.12",
   "types-requests~=2.31.0",
 ]
 
 [tool.uv]
+# `make lock-dependencies` uses relative `--exclude-newer`, which older uv releases reject.
+required-version = ">=0.11.3"
 # Dev tooling is locked in uv.lock. Sync with `make dev`; change the lock with `make lock-dependencies`.
 default-groups = ["dev"]
 

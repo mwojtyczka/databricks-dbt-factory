@@ -2,11 +2,6 @@ name: integration
 
 on:
   workflow_call:  # allow other workflows (e.g. nightly) to reuse this pipeline
-    inputs:
-      upgrade-dbt:
-        description: Refresh dbt in uv.lock before running
-        type: boolean
-        default: false
   pull_request:
     types: [opened, synchronize]
   merge_group:
@@ -41,14 +36,10 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
+          version: "0.11.3"
           python-version: ${{ matrix.pyVersion }}
           enable-cache: true
           cache-dependency-glob: uv.lock
-
-      - name: Refresh dbt in the lock
-        # The nightly run tests against the newest dbt the version ranges allow; PR runs use the committed lock.
-        if: ${{ inputs.upgrade-dbt }}
-        run: make lock-upgrade-dbt
 
       - name: Install dependencies
         run: make dev

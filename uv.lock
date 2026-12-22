@@ -12,7 +12,7 @@ resolution-markers = [
 ]
 
 [options]
-exclude-newer = "2026-12-15T14:11:23.178859Z"
+exclude-newer = "2026-12-15T14:22:13.209766Z"
 exclude-newer-span = "P7D"
 
 [[package]]
@@ -368,8 +368,8 @@ requires-dist = [{ name = "pyyaml", specifier = "~=6.0.1" }]
 dev = [
     { name = "coverage", extras = ["toml"], specifier = "~=7.4.4" },
     { name = "databricks-labs-pylint", specifier = "~=0.5" },
-    { name = "dbt-core", specifier = "~=1.12" },
-    { name = "dbt-databricks", specifier = "~=1.11" },
+    { name = "dbt-core", specifier = "==1.12.7" },
+    { name = "dbt-databricks", specifier = "==1.13.1" },
     { name = "jsonschema", specifier = "~=4.21" },
     { name = "mypy", specifier = "~=1.9.0" },
     { name = "pylint", specifier = "~=3.3.1" },

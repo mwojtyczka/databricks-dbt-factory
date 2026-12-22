@@ -316,6 +316,50 @@ databricks_dbt_factory ... \
   --profiles-directory /Workspace/Users/you@example.com/my_dbt_project
 ```
 
+### Loading secrets into dbt
+
+Use `--secret-env NAME=scope/key` (repeatable, `--task-type notebook` only) to make a Databricks secret available to dbt as the environment variable `NAME`, so `profiles.yml` can read it with `{{ env_var('NAME') }}`. `NAME` must start with `DBT_ENV_SECRET_` so dbt scrubs the value from its logs and artifacts.
+
+```shell
+databricks_dbt_factory ... \
+  --task-type notebook \
+  --secret-env DBT_ENV_SECRET_TOKEN=my_scope/my_token
+```
+
+```yaml
+# profiles.yml
+token: "{{ env_var('DBT_ENV_SECRET_TOKEN') }}"
+```
+
+The job spec holds only the `scope/key` reference, never the value. It is passed to each task as the `secret_env` notebook parameter: a JSON object of the form `{"DBT_ENV_SECRET_TOKEN": ["my_scope", "my_token"]}`.
+
+**The packaged runner reads this parameter. A notebook you manage with `--notebook-path` does not unless you implement it.** An older or custom notebook ignores `secret_env` without error, and dbt then runs without the variable. A custom notebook must:
+
+1. Declare a `secret_env` widget with an empty default, as the other runner parameters are declared, and treat an empty value as "no secrets".
+2. Parse the widget value as JSON and, before starting dbt, set each variable from `dbutils.secrets.get(scope, key)`.
+3. Fail the task when a secret cannot be read, so dbt never runs without the credential.
+4. Remove the variables once dbt has finished, including when dbt fails.
+
+```python
+import json
+import os
+
+dbutils.widgets.text("secret_env", "")
+secret_env = json.loads(dbutils.widgets.get("secret_env") or "{}")
+
+try:
+    for env_name, (scope, key) in secret_env.items():
+        os.environ[env_name] = dbutils.secrets.get(scope, key)  # raises if the scope or key is missing
+
+    ...  # run dbt
+
+finally:
+    for env_name in secret_env:
+        os.environ.pop(env_name, None)
+```
+
+See [`run_dbt_command.py`](src/databricks_dbt_factory/notebook/run_dbt_command.py) for the packaged implementation.
+
 ### Providing your own cluster (non-serverless mode)
 
 To trigger tasks from a dedicated job cluster instead of serverless, use `--job-cluster-key`
@@ -409,7 +453,7 @@ The file is the output of `dbt ls --output json --output-keys unique_id`: one `{
 - `--project-directory` (type: str, optional): Runtime path to the dbt project represented by the supplied manifest.
 - `--environment-key` (type: str, optional, default: Default): Key of the serverless environment. Mutually exclusive with `--job-cluster-key`.
 - `--job-cluster-key` (type: str, optional): Job cluster key for running tasks on job compute instead of serverless. Mutually exclusive with `--environment-key`.
-- `--secret-env` (type: `NAME=scope/key`, optional, repeatable): Sets the environment variable `NAME` from the Databricks secret `scope/key` just before the runner starts dbt, and removes it afterwards, so `profiles.yml` can read it with `env_var('NAME')`. `NAME` must start with `DBT_ENV_SECRET_` so dbt scrubs the value from its logs and artifacts. The job spec holds only the scope/key reference, as a JSON `secret_env` notebook parameter. A missing scope or key fails the task rather than running dbt without the credential. Requires `--task-type notebook`; the packaged runner is the one that reads it, so a pinned `--notebook-path` must implement it.
+- `--secret-env` (type: `NAME=scope/key`, optional, repeatable): Sets the environment variable `NAME` from the Databricks secret `scope/key` just before the runner starts dbt, and removes it afterwards, so `profiles.yml` can read it with `env_var('NAME')`. `NAME` must start with `DBT_ENV_SECRET_` so dbt scrubs the value from its logs and artifacts. The job spec holds only the scope/key reference, as a JSON `secret_env` notebook parameter. A missing scope or key fails the task rather than running dbt without the credential. Requires `--task-type notebook`; the packaged runner is the one that reads it, so a pinned `--notebook-path` must implement it — see [Loading secrets into dbt](#loading-secrets-into-dbt).
 - `--extra-dbt-command-options` (type: str, optional, default: ""): Additional static dbt command options that do not alter resource selection or parse context. The factory rejects selector filters, Databricks dynamic value references, and explicit `--vars`, `--profile`, `--profiles-dir`, `--project-dir`, or `--target`/`-t` overrides. Use the dedicated factory arguments where available; the runtime parse context must match the supplied manifest. Allowed values that begin with a reserved short-option prefix, such as `-m` or `-s`, must use the unambiguous `--option=value` form.
 - `--no-run-tests` (flag, default: tests enabled): Skip generating dbt test tasks. Tests are included by default.
 - `--bundle-tests` (flag, default: disabled): **Performance boost** — bundle exact selectors for data tests with one testable parent (model, seed, snapshot, or source) and unit tests into one Databricks task per parent, using at most one `dbt test` union per indirect-selection mode. Data tests with zero or multiple testable parents remain standalone. Fewer Databricks tasks means fewer task startups and dbt cold starts. Downstream models/seeds/snapshots gate on the upstream's `<resource>_test` task. See [Handling dbt tests](#handling-dbt-tests).

@@ -18,12 +18,12 @@ Two rules keep it that way:
 """
 
 import json
-import re
 
 # Every manifest section an enabled resource that `dbt ls` lists can come from. The factory builds tasks
-# for only some of them, but `dbt ls` lists the others too, so an id is "unknown" only when it is in none
-# of them. `disabled` is deliberately absent: `dbt ls` never lists a disabled resource, so such an id
-# means the selection file and the manifest come from different project states.
+# for only some of them, but `dbt ls` lists the others too (user-defined functions included), so an id is
+# "unknown" only when it is in none of them. `disabled` is deliberately absent: `dbt ls` never lists a
+# disabled resource, so such an id means the selection file and the manifest come from different project
+# states.
 _MANIFEST_SECTIONS = (
     "nodes",
     "sources",
@@ -33,7 +33,14 @@ _MANIFEST_SECTIONS = (
     "semantic_models",
     "saved_queries",
     "groups",
+    "functions",
 )
+
+
+def is_enabled(entry: dict) -> bool:
+    """Whether a manifest entry is enabled. dbt can leave `config.enabled: false` entries in their section."""
+    return (entry.get("config") or {}).get("enabled") is not False
+
 
 # How many unknown ids an error names. Not a dbt limit: a selection file from a different project state can
 # leave nearly every id unknown, and listing thousands would bury the message. The total is still reported
@@ -45,28 +52,25 @@ def parse_selected_ids(text: str) -> frozenset[str]:
     """
     Parses `dbt ls --output json --output-keys unique_id` output into a set of unique ids.
 
-    Each non-blank line is either a JSON object with a `unique_id` key or a bare unique id. Any other
-    line is rejected rather than skipped: a skipped line would silently shrink the job.
+    Each non-blank line must be a JSON object with a `unique_id` key. Any other line is rejected rather
+    than skipped: a skipped line would silently shrink the job. A bare name is not accepted, because dbt's
+    default output prints fqns and an fqn can equal another resource's unique id.
 
     Raises:
-        ValueError: on a line that is neither form, or when no id is present.
+        ValueError: on a line that is not such an object, or when no id is present.
     """
     selected: set[str] = set()
     for number, raw_line in enumerate(text.splitlines(), start=1):
         line = raw_line.strip()
         if not line:
             continue
-        if line.startswith("{"):
-            selected.add(_unique_id_of(line, number))
-        elif _looks_like_unique_id(line):
-            selected.add(line)
-        else:
+        if not line.startswith("{"):
             raise ValueError(
-                f"Cannot read line {number} of the selection file: {line!r} is neither a JSON object with a "
-                f"`unique_id` nor a bare unique id. Generate the file with "
-                f"`dbt ls --output json --output-keys unique_id --quiet`; without `--quiet` dbt also prints "
-                f"log lines to stdout."
+                f"Cannot read line {number} of the selection file: {line!r} is not a JSON object with a "
+                f"`unique_id`. Generate the file with `dbt ls --output json --output-keys unique_id --quiet`; "
+                f"without `--quiet` dbt also prints log lines to stdout."
             )
+        selected.add(_unique_id_of(line, number))
     if not selected:
         raise ValueError(
             "The selection file selects nothing, so the generated job would have no tasks. "
@@ -77,26 +81,26 @@ def parse_selected_ids(text: str) -> frozenset[str]:
 
 def validate_selected_ids(selected_ids: frozenset[str], manifest: dict) -> None:
     """
-    Refuses ids that are absent from every section of the manifest.
+    Refuses ids that are not an enabled entry of any section of the manifest.
 
-    An unknown id means the selection and the manifest come from different project states, so tasks
+    Such an id means the selection and the manifest come from different project states, so tasks
     built from them would not be the ones dbt selected.
     """
     known: set[str] = set()
     for section in _MANIFEST_SECTIONS:
-        known.update(manifest.get(section) or {})
+        known.update(unique_id for unique_id, entry in (manifest.get(section) or {}).items() if is_enabled(entry))
     unknown = sorted(selected_ids - known)
     if unknown:
         shown = ", ".join(unknown[:_MAX_REPORTED_IDS])
         more = f" (and {len(unknown) - _MAX_REPORTED_IDS} more)" if len(unknown) > _MAX_REPORTED_IDS else ""
         raise ValueError(
-            f"The selection file lists ids that are not in the manifest: {shown}{more}. Run `dbt parse` and "
+            f"The selection lists ids that are not enabled in the manifest: {shown}{more}. Run `dbt parse` and "
             f"`dbt ls` against the same project state, target and vars."
         )
 
 
-def read_selected_ids(path: str, manifest: dict) -> frozenset[str]:
-    """Reads and validates the selection file at `path` against `manifest`."""
+def read_selected_ids(path: str) -> frozenset[str]:
+    """Reads and parses the selection file at `path`; `DbtFactory` validates the ids against the manifest."""
     try:
         with open(path, encoding="utf-8") as selection_file:
             text = selection_file.read()
@@ -109,9 +113,7 @@ def read_selected_ids(path: str, manifest: dict) -> frozenset[str]:
             f"The selection file {path} is not UTF-8 text ({error.reason}). Save the output of "
             f"`dbt ls --output json --output-keys unique_id --quiet` as UTF-8."
         ) from error
-    selected = parse_selected_ids(text)
-    validate_selected_ids(selected, manifest)
-    return selected
+    return parse_selected_ids(text)
 
 
 class SelectedAncestry:
@@ -202,11 +204,3 @@ def _unique_id_of(line: str, number: int) -> str:
             f"`dbt ls --output json --output-keys unique_id --quiet`."
         )
     return unique_id
-
-
-_UNIQUE_ID = re.compile(r"[a-z][a-z_]*\.[^\s.]+\.\S+")
-
-
-def _looks_like_unique_id(line: str) -> bool:
-    """A dbt unique id is `<resource type>.<package>.<name>...`: a lowercase type, a dotless package, no whitespace."""
-    return _UNIQUE_ID.fullmatch(line) is not None

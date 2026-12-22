@@ -94,7 +94,7 @@ def test_select_file_scopes_a_dry_run_too(monkeypatch, tmp_path, capsys):
 @pytest.mark.parametrize(
     "selection, message",
     [
-        (_ids("model.pkg.a", "model.pkg.gone"), "not in the manifest: model.pkg.gone"),
+        (_ids("model.pkg.a", "model.pkg.gone"), "not enabled in the manifest: model.pkg.gone"),
         ("", "selects nothing"),
         ("\x1b[0m12:14:38  Running with dbt=1.12.0\n" + _ids("model.pkg.a"), "--quiet"),
         (_ids("exposure.pkg.dashboard"), "selects nothing the factory builds a task for"),

@@ -15,6 +15,10 @@ concurrency:
 jobs:
   build:
     uses: ./.github/workflows/push.yml
+    with:
+      upgrade-dbt: true
 
   integration:
     uses: ./.github/workflows/integration.yml
+    with:
+      upgrade-dbt: true

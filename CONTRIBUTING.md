@@ -4,17 +4,23 @@
 
 This section provides a step-by-step guide to set up and start working on the project. These steps will help you set up your project environment and dependencies for efficient development.
 
-To begin, install [Hatch](https://github.com/pypa/hatch), which is our build tool.
+To begin, install [uv](https://docs.astral.sh/uv/), which manages the Python environment and dependencies.
 
 On MacOSX, this is achieved using the following:
 ```shell
-brew install hatch
+brew install uv
 ```
 
-Run the following command to create the default environment and install development dependencies, assuming you've already cloned the github repo.
+Run the following command to create `.venv` and install the locked development dependencies, assuming you've
+already cloned the github repo.
 ```shell
 make dev
 ```
+
+Dependencies are pinned in `uv.lock`, which is committed. After changing `[dependency-groups]` or
+`[project].dependencies` in `pyproject.toml`, run `make lock-dependencies` and commit the updated lock.
+`make lock-upgrade-dbt` moves only dbt to the newest release the version ranges allow; the nightly workflow
+does this before running the tests so selector behaviour is checked against current dbt.
 
 Before every commit, apply the consistent formatting of the code, as we want our codebase look consistent:
 ```shell
@@ -46,8 +52,8 @@ run in CI, where the CLI is always installed).
 ```shell
 make build
 
-# use hatch directly
-hatch run databricks_dbt_factory \
+# use uv directly
+uv run --locked databricks_dbt_factory \
   --dbt-manifest-path tests/test_data/manifest.json \
   --input-job-spec-path tests/test_data/job_definition_template.yaml \
   --target-job-spec-path job_definition_new.yaml \
@@ -185,4 +191,4 @@ databricks bundle destroy --target dev
 
 ## Troubleshooting
 
-If you encounter any package dependency errors after `git pull`, run `make clean`
+If you encounter any package dependency errors after `git pull`, run `make clean dev`

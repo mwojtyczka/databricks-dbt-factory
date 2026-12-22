@@ -17,8 +17,11 @@ already cloned the github repo.
 make dev
 ```
 
-Dependencies are pinned in `uv.lock`, which is committed. After changing `[dependency-groups]` or
-`[project].dependencies` in `pyproject.toml`, run `make lock-dependencies` and commit the updated lock.
+Dependencies are pinned in `uv.lock`, which is committed. All `make` targets run from it without
+re-resolving (`UV_FROZEN=1`), so changing `[dependency-groups]` or `[project].dependencies` in `pyproject.toml`
+has no effect until you run `make lock-dependencies` and commit the updated lock. That target only considers
+releases at least 7 days old, and rewrites the registry and download URLs to public PyPI so the lock is the
+same whether you resolved it behind an internal proxy or not. Do not run bare `uv lock` and commit the result.
 `make lock-upgrade-dbt` moves only dbt to the newest release the version ranges allow; the nightly workflow
 does this before running the tests so selector behaviour is checked against current dbt.
 

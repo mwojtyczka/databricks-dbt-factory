@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from databricks_dbt_factory.dbt_task import DbtTask, DbtTaskOptions, TaskType
+from databricks_dbt_factory.dbt_task import DbtTask, DbtTaskOptions, TaskType, parse_secret_env
 
 
 def _notebook_task_with_serialized_base_parameters_size(size: int) -> DbtTask:
@@ -171,3 +171,72 @@ def test_notebook_task_rejects_a_dynamic_reference_formed_across_serialized_comm
 
     with pytest.raises(ValueError, match="serialized dbt_commands.*dynamic value reference"):
         task.to_dict()
+
+
+def _secret_options(**overrides):
+    return DbtTaskOptions(
+        task_type="notebook",
+        notebook_path="./runner.py",
+        secret_env={"DBT_ENV_SECRET_PASSWORD": ("my-scope", "pw")},
+        **overrides,
+    )
+
+
+def test_notebook_task_serializes_secret_references_only():
+    result = DbtTask("m", ["dbt run --select m"], _secret_options()).to_dict()
+
+    base_parameters = result["notebook_task"]["base_parameters"]
+    assert json.loads(base_parameters["secret_env"]) == {"DBT_ENV_SECRET_PASSWORD": ["my-scope", "pw"]}
+
+
+def test_notebook_task_without_secret_env_has_no_secret_parameter():
+    options = DbtTaskOptions(task_type="notebook", notebook_path="./runner.py")
+
+    result = DbtTask("m", ["dbt run --select m"], options).to_dict()
+
+    assert "secret_env" not in result["notebook_task"]["base_parameters"]
+
+
+def test_secret_env_is_rejected_for_native_dbt_tasks():
+    with pytest.raises(ValueError, match="secret_env.*task_type=NOTEBOOK"):
+        DbtTaskOptions(task_type="dbt", secret_env={"DBT_ENV_SECRET_PASSWORD": ("s", "k")})
+
+
+@pytest.mark.parametrize("name", ["PASSWORD", "dbt_env_secret_x", "DBT_ENV_SECRET_", "DBT_ENV_SECRET_A-B"])
+def test_secret_env_rejects_names_dbt_does_not_scrub(name):
+    with pytest.raises(ValueError, match="DBT_ENV_SECRET_"):
+        DbtTaskOptions(task_type="notebook", notebook_path="./r.py", secret_env={name: ("s", "k")})
+
+
+@pytest.mark.parametrize("reference", [("", "k"), ("s", ""), ("s", "a/b"), ("{{job.id}}", "k")])
+def test_secret_env_rejects_unusable_scope_or_key(reference):
+    with pytest.raises(ValueError, match="scope"):
+        DbtTaskOptions(task_type="notebook", notebook_path="./r.py", secret_env={"DBT_ENV_SECRET_X": reference})
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        "DBT_ENV_SECRET_X",
+        "DBT_ENV_SECRET_X=scope",
+        "DBT_ENV_SECRET_X=/key",
+        "DBT_ENV_SECRET_X=scope/",
+        "=s/k",
+        "X=a/b/c",
+    ],
+)
+def test_parse_secret_env_rejects_malformed_entries(entry):
+    with pytest.raises(ValueError, match="NAME=scope/key"):
+        parse_secret_env([entry])
+
+
+def test_parse_secret_env_rejects_duplicate_names():
+    with pytest.raises(ValueError, match="more than once"):
+        parse_secret_env(["DBT_ENV_SECRET_X=a/b", "DBT_ENV_SECRET_X=c/d"])
+
+
+def test_parse_secret_env_returns_references_by_name():
+    assert parse_secret_env(["DBT_ENV_SECRET_X=a/b", "DBT_ENV_SECRET_Y=c/d"]) == {
+        "DBT_ENV_SECRET_X": ("a", "b"),
+        "DBT_ENV_SECRET_Y": ("c", "d"),
+    }

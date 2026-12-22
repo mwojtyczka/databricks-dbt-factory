@@ -15,10 +15,13 @@ from dbt.cli.main import dbtRunner
 dbutils.widgets.text("dbt_commands", "")
 dbutils.widgets.text("project_directory", "")
 dbutils.widgets.text("profiles_directory", "")
+dbutils.widgets.text("secret_env", "")
 
 dbt_commands = dbutils.widgets.get("dbt_commands")
 project_directory = dbutils.widgets.get("project_directory")
 profiles_directory = dbutils.widgets.get("profiles_directory")
+# JSON object `{ENV_NAME: [scope, key]}`; the job spec holds references only, never secret values.
+secret_env = json.loads(dbutils.widgets.get("secret_env") or "{}")
 
 if not dbt_commands:
     raise ValueError("dbt_commands parameter is required")
@@ -116,6 +119,12 @@ if os.path.exists(prebuilt_manifest_path):
         manifest = None
 
 try:
+    for env_name, (secret_scope, secret_key) in secret_env.items():
+        try:
+            os.environ[env_name] = dbutils.secrets.get(secret_scope, secret_key)
+        except Exception as e:
+            raise RuntimeError(f"cannot read secret {secret_scope}/{secret_key} for {env_name}: {e}") from None
+
     runner = dbtRunner(manifest=manifest)
 
     for command_str in json.loads(dbt_commands):
@@ -142,6 +151,8 @@ try:
 
         print(f"Completed successfully: dbt {' '.join(args)}")
 finally:
+    for env_name in secret_env:
+        os.environ.pop(env_name, None)
     os.environ.pop("DBT_ACCESS_TOKEN", None)
     os.environ.pop("DBT_HOST", None)
     os.environ.pop("DBT_TARGET_PATH", None)

@@ -13,17 +13,17 @@ REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 PACKAGE_SOURCE = REPOSITORY_ROOT / "src" / "databricks_dbt_factory"
 
 
-def _run_hatch(*args: str, cwd: Path) -> None:
-    hatch = shutil.which("hatch")
-    assert hatch is not None, "Hatch is required because the release workflow builds artifacts with `hatch build`"
+def _run_uv_build(kind: str, output: Path, *, cwd: Path) -> None:
+    uv_bin = shutil.which("uv")
+    assert uv_bin is not None, "uv is required because the release workflow builds artifacts with `uv build`"
     result = subprocess.run(  # noqa: S603
-        [hatch, "build", *args],
+        [uv_bin, "build", f"--{kind}", "--out-dir", str(output)],
         cwd=cwd,
         capture_output=True,
         text=True,
         check=False,
     )
-    assert result.returncode == 0, f"Hatch build failed:\nstdout:\n{result.stdout}\nstderr:\n{result.stderr}"
+    assert result.returncode == 0, f"uv build failed:\nstdout:\n{result.stdout}\nstderr:\n{result.stderr}"
 
 
 def _only_artifact(directory: Path, pattern: str) -> Path:
@@ -34,13 +34,13 @@ def _only_artifact(directory: Path, pattern: str) -> Path:
 
 def _build_direct_wheel(tmp_path: Path) -> Path:
     output = tmp_path / "direct-wheel"
-    _run_hatch("-t", "wheel", str(output), cwd=REPOSITORY_ROOT)
+    _run_uv_build("wheel", output, cwd=REPOSITORY_ROOT)
     return _only_artifact(output, "*.whl")
 
 
 def _build_wheel_from_sdist(tmp_path: Path) -> Path:
     sdist_output = tmp_path / "sdist"
-    _run_hatch("-t", "sdist", str(sdist_output), cwd=REPOSITORY_ROOT)
+    _run_uv_build("sdist", sdist_output, cwd=REPOSITORY_ROOT)
     sdist = _only_artifact(sdist_output, "*.tar.gz")
 
     unpacked = tmp_path / "unpacked-sdist"
@@ -50,7 +50,7 @@ def _build_wheel_from_sdist(tmp_path: Path) -> Path:
     assert len(project_directories) == 1, f"expected one project directory in {sdist}, found {project_directories}"
 
     output = tmp_path / "sdist-wheel"
-    _run_hatch("-t", "wheel", str(output), cwd=project_directories[0])
+    _run_uv_build("wheel", output, cwd=project_directories[0])
     return _only_artifact(output, "*.whl")
 
 
@@ -102,7 +102,7 @@ def _assert_wheel_executes_in_isolation(wheel: Path, tmp_path: Path) -> None:
 
 
 def test_direct_and_sdist_wheels_ship_and_execute_the_complete_package(tmp_path):
-    """Both supported Hatch build paths produce a complete, runnable distribution."""
+    """Both supported `uv build` paths (direct wheel, wheel from sdist) produce a complete, runnable distribution."""
     expected_package_files = _source_package_files()
     assert expected_package_files
 

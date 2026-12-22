@@ -1321,3 +1321,56 @@ def test_parse_args_normalizes_any_non_string_extra_option(monkeypatch, tmp_path
     assert args.extra_dbt_command_options == "--"
     with pytest.raises(ValueError, match="cannot include selection option"):
         validate_extra_dbt_options(args.extra_dbt_command_options)
+
+
+def test_secret_env_flag_is_parsed_into_references(monkeypatch):
+    monkeypatch.setattr(
+        "sys.argv",
+        ["main.py", *REQUIRED_ARGS, "--secret-env", "DBT_ENV_SECRET_A=s/a", "--secret-env", "DBT_ENV_SECRET_B=s/b"],
+    )
+
+    assert parse_args().secret_env == {"DBT_ENV_SECRET_A": ("s", "a"), "DBT_ENV_SECRET_B": ("s", "b")}
+
+
+@pytest.mark.parametrize("entry", ["DBT_ENV_SECRET_A", "PLAIN=s/a"])
+def test_secret_env_flag_rejects_invalid_entries(monkeypatch, entry):
+    monkeypatch.setattr("sys.argv", ["main.py", *REQUIRED_ARGS, "--secret-env", entry])
+
+    with pytest.raises(SystemExit):
+        parse_args()
+
+
+def test_secret_env_flag_is_rejected_with_native_dbt_tasks(monkeypatch):
+    monkeypatch.setattr(
+        "sys.argv", ["main.py", *REQUIRED_ARGS, "--task-type", "dbt", "--secret-env", "DBT_ENV_SECRET_A=s/a"]
+    )
+
+    with pytest.raises(SystemExit):
+        parse_args()
+
+
+def test_secret_env_reaches_every_generated_notebook_task(monkeypatch, tmp_path):
+    target = tmp_path / "job.yaml"
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "main.py",
+            "--dbt-manifest-path",
+            f"{BASE_PATH}/test_data/manifest.json",
+            "--input-job-spec-path",
+            f"{BASE_PATH}/test_data/job_definition_template.yaml",
+            "--target-job-spec-path",
+            str(target),
+            "--secret-env",
+            "DBT_ENV_SECRET_A=my-scope/a",
+        ],
+    )
+
+    main()
+
+    spec = yaml.safe_load(target.read_text())
+    tasks = next(iter(spec["resources"]["jobs"].values()))["tasks"]
+    assert tasks
+    for task in tasks:
+        params = task["notebook_task"]["base_parameters"]
+        assert json.loads(params["secret_env"]) == {"DBT_ENV_SECRET_A": ["my-scope", "a"]}

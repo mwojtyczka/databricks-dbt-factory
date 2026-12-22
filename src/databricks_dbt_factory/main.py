@@ -19,7 +19,7 @@ from databricks_dbt_factory.job_spec import (
 )
 from databricks_dbt_factory.selection import read_selected_ids
 from databricks_dbt_factory.utils import read_dbt_manifest
-from databricks_dbt_factory.dbt_task import DbtTaskOptions
+from databricks_dbt_factory.dbt_task import DbtTaskOptions, parse_secret_env
 from databricks_dbt_factory.task_factory import (
     ModelTaskFactory,
     SnapshotTaskFactory,
@@ -149,6 +149,7 @@ def _create_dbt_factory(args: argparse.Namespace, output_plan: _OutputPlan, dbt_
         task_type=args.task_type,
         notebook_path=output_plan.notebook_path,
         job_cluster_key=args.job_cluster_key,
+        secret_env=args.secret_env,
     )
     task_factories = {
         "model": ModelTaskFactory(resolver, task_options, dbt_options),
@@ -251,6 +252,16 @@ def build_dbt_options(args):
 
     validate_dbt_options(dbt_options)
     return dbt_options
+
+
+def _resolve_secret_env(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
+    """Replaces the raw `--secret-env` entries with validated `{NAME: (scope, key)}` references."""
+    if args.secret_env and args.task_type != "notebook":
+        parser.error("--secret-env requires --task-type notebook; a native dbt task cannot load secrets.")
+    try:
+        args.secret_env = parse_secret_env(args.secret_env)
+    except ValueError as error:
+        parser.error(str(error))
 
 
 def parse_args():
@@ -412,6 +423,17 @@ def parse_args():
         default=None,
     )
     parser.add_argument(
+        "--secret-env",
+        action="append",
+        metavar="NAME=scope/key",
+        default=[],
+        help=(
+            "Set environment variable NAME from the Databricks secret scope/key just before dbt starts, "
+            "and remove it afterwards; repeatable. NAME must start with DBT_ENV_SECRET_ so dbt scrubs it "
+            "from logs. The job spec holds only the scope/key reference. Requires --task-type notebook."
+        ),
+    )
+    parser.add_argument(
         "--dry-run",
         action="store_true",
         help="Print the generated tasks, grouped by job with --split-by-tag, without updating the job spec file.",
@@ -440,6 +462,8 @@ def parse_args():
             "--split-by-tag cannot update the job spec in place; set --target-job-spec-path to a file other than "
             "--input-job-spec-path."
         )
+
+    _resolve_secret_env(parser, args)
 
     if args.task_type == "notebook":
         conflicting = []

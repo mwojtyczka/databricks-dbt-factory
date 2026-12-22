@@ -333,7 +333,7 @@ token: "{{ env_var('DBT_ENV_SECRET_TOKEN') }}"
 
 The job spec holds only the `scope/key` reference, never the value. It is passed to each task as the `secret_env` notebook parameter: a JSON object of the form `{"DBT_ENV_SECRET_TOKEN": ["my_scope", "my_token"]}`.
 
-**The packaged runner reads this parameter. A notebook you manage with `--notebook-path` does not unless you implement it.** An older or custom notebook ignores `secret_env` without error, and dbt then runs without the variable. A custom notebook must:
+**The packaged runner reads this parameter. A notebook you manage with `--notebook-path` does not unless you implement it.** A notebook that does not read `secret_env` never sets the variable, and dbt then runs without it. A custom notebook must:
 
 1. Declare a `secret_env` widget with an empty default, as the other runner parameters are declared, and treat an empty value as "no secrets".
 2. Parse the widget value as JSON and, before starting dbt, set each variable from `dbutils.secrets.get(scope, key)`.

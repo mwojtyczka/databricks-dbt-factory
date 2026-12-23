@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "databricks-dbt-factory"
 dynamic = ["version"]
-description = 'Databricks dbt factory library for creating Databricks Job definition where individual models are run as separate tasks.'
+description = 'A lightweight Python library and CLI for generating Databricks Lakeflow Jobs (Workflows) directly from your dbt project, with each dbt model, test, seed, and snapshot represented as an individual task.'
 readme = "README.md"
 requires-python = ">=3.10,<3.13"
 license = "MIT"

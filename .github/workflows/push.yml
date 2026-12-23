@@ -18,8 +18,11 @@ on:
 permissions:
   contents: read
 
+# In a workflow called from another (nightly), `github.workflow` is the caller's name. The literal prefix
+# keeps this group distinct from the other called workflows' groups in the same run; with a shared group,
+# `cancel-in-progress` would cancel one of them as soon as the other started.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: build-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:

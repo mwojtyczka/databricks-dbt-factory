@@ -5,6 +5,10 @@ Databricks dbt-factory is a lightweight library and CLI that turns a dbt project
 
 It reads your dbt manifest and generates a new job specification — a Declarative Automation Bundle (DAB) or plain job YAML — or updates an existing one in place.
 
+This library powers also the
+[`dbt-factory` Declarative Automation Bundle template](https://github.com/databricks/bundle-examples/tree/main/contrib/templates/dbt-factory)
+published in the Databricks [bundle-examples](https://github.com/databricks/bundle-examples) repository. Besides using the library or CLI directly, you can scaffold a ready-made project with `databricks bundle init https://github.com/databricks/bundle-examples --template-dir contrib/templates/dbt-factory`; the job is then generated from your dbt manifest at deploy time. The DAB template ships this library's code unchanged.
+
 [![build](https://github.com/mwojtyczka/databricks-dbt-factory/actions/workflows/push.yml/badge.svg)](https://github.com/mwojtyczka/databricks-dbt-factory/actions/workflows/push.yml)
 [![PyPI - Version](https://img.shields.io/pypi/v/databricks-dbt-factory.svg)](https://pypi.org/project/databricks-dbt-factory)
 [![PyPI - Python Version](https://img.shields.io/pypi/pyversions/databricks-dbt-factory.svg)](https://pypi.org/project/databricks-dbt-factory)

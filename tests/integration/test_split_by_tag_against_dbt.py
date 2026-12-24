@@ -408,7 +408,7 @@ def _random_layout(rng: random.Random) -> tuple[dict[str, str], str, list[str]]:
 
 
 @pytest.mark.parametrize("seed", range(8))
-def test_splitting_keeps_every_task_and_dependency(tmp_path, seed):
+def test_splitting_keeps_every_task_and_dependency(tmp_path: Path, seed: int) -> None:
     models, schema, tags = _random_layout(random.Random(seed))
     manifest = _parse(tmp_path, models, schema)
 

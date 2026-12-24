@@ -2887,7 +2887,9 @@ def test_shipped_runner_parses_instead_of_injecting_without_dbts_msgpack_decoder
     assert "[dbt-factory] manifest injection unavailable, falling back to dbt parse:" in capsys.readouterr().out
 
 
-def test_shipped_runner_authenticates_dbt_from_the_workspace_client(tmp_path, monkeypatch):
+def test_shipped_runner_authenticates_dbt_from_the_workspace_client(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """
     The runner captures the WorkspaceClient's token and host into `DBT_ACCESS_TOKEN`/`DBT_HOST`.
 

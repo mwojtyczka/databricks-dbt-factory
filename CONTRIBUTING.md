@@ -31,6 +31,11 @@ Before every commit, apply the consistent formatting of the code, as we want our
 make fmt
 ```
 
+`ruff` is pinned to an exact version in `pyproject.toml`. The version must match the one used by the
+dbt-factory copy in the [Declarative Automation Bundle examples](https://github.com/databricks/bundle-examples),
+so that the core files stay byte-identical between the two. To move it, change the pin in both repositories, run
+`make lock-dependencies` and `make fmt`, and commit the result.
+
 Before every commit, run automated bug detector (`make lint`), unit tests (`make test`), and
 integration tests (`make integration`) to ensure that automated pull request checks do pass,
 before your code is reviewed by others:

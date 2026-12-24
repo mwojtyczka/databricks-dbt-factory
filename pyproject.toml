@@ -62,7 +62,7 @@ dev = [
   "pytest-mock~=3.14.0",
   "pytest-timeout~=2.3.1",
   "pytest-xdist~=3.5.0",
-  "ruff~=0.12.0",
+  "ruff==0.16.8",
   # dbt itself, so tests/integration/test_selector_against_dbt.py can verify every generated
   # `--select` against the real matcher instead of against our model of it. Not a runtime
   # dependency: the factory only reads a manifest dbt has already produced.

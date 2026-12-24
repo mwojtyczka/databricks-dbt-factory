@@ -52,7 +52,7 @@ CLI = _resolve_cli()
 
 def _run_cli(*args: str) -> subprocess.CompletedProcess:
     """Invoke the installed CLI as a subprocess and fail loudly on a non-zero exit."""
-    result = subprocess.run(  # noqa: S603
+    result = subprocess.run(
         [CLI, *args],
         capture_output=True,
         text=True,
@@ -123,7 +123,7 @@ def test_cli_notebook_mode_packages_and_copies_runner(tmp_path):
 
 def test_cli_help_runs():
     """The entry point is wired correctly and `--help` exits successfully."""
-    result = subprocess.run(  # noqa: S603
+    result = subprocess.run(
         [CLI, "--help"],
         capture_output=True,
         text=True,
@@ -135,7 +135,7 @@ def test_cli_help_runs():
 
 def test_cli_missing_required_args_fails():
     """Invoked with no arguments the CLI exits non-zero (argparse error)."""
-    result = subprocess.run(  # noqa: S603
+    result = subprocess.run(
         [CLI],
         capture_output=True,
         text=True,
@@ -177,7 +177,7 @@ def test_cli_unaddressable_resource_reports_without_a_traceback(tmp_path):
     )
     target = tmp_path / "job_definition.yaml"
 
-    result = subprocess.run(  # noqa: S603
+    result = subprocess.run(
         [
             CLI,
             "--dbt-manifest-path",
@@ -219,7 +219,7 @@ def test_cli_unreadable_manifest_reports_without_a_traceback(tmp_path, manifest_
         manifest.write_text(manifest_contents, encoding="utf-8")
     target = tmp_path / "job_definition.yaml"
 
-    result = subprocess.run(  # noqa: S603
+    result = subprocess.run(
         [
             CLI,
             "--dbt-manifest-path",

@@ -2,9 +2,9 @@ import pytest
 
 from databricks_dbt_factory.utils import (
     MAX_TASK_KEY_LENGTH,
-    generate_task_key,
-    bundled_test_key,
     build_task_key_maps,
+    bundled_test_key,
+    generate_task_key,
     read_dbt_manifest,
 )
 

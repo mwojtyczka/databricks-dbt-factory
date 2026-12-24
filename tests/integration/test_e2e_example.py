@@ -31,7 +31,7 @@ CLI = shutil.which("databricks_dbt_factory")
 def _run_factory(target_path: Path, *extra_args: str) -> None:
     """Run the factory CLI with the README end-to-end example arguments."""
     assert CLI is not None, "databricks_dbt_factory console script must be installed (run via `make integration`)"
-    result = subprocess.run(  # noqa: S603
+    result = subprocess.run(
         [
             CLI,
             "--dbt-manifest-path",

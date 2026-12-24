@@ -7,6 +7,20 @@ rules below are about closing that gap rather than about style.
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the local workflow (`make lint`, `make test`,
 `make integration`).
 
+## Dependencies change only through `make lock-dependencies`
+
+Dependencies are pinned in the committed `uv.lock`, and every `make` target runs from it without
+re-resolving. After editing `[dependency-groups]` or `[project].dependencies` in `pyproject.toml`, run
+`make lock-dependencies` and commit the updated lock. Do not run bare `uv lock` and do not edit `uv.lock`
+by hand: the target rewrites registry and download URLs to public PyPI so the lock is identical wherever it
+was produced. Run `uv` only through `make` targets, which set `UV_FROZEN=1`; a bare `uv run` re-resolves and
+rewrites the lock with the URLs of whatever proxy the machine uses. After any `uv` command, check
+`git diff uv.lock` contains only the intended change and no host other than `pypi.org` and
+`files.pythonhosted.org`.
+
+`ruff` is pinned to an exact version that must match the one used by the dbt-factory copy in the DAB
+examples, so the core files stay byte-identical between the two. Change the pin in both repositories.
+
 ## Verify every claim about dbt against a live, current dbt
 
 **Do not reason about dbt's behaviour from its source code, from memory, or from a helper

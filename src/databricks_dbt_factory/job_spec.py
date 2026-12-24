@@ -141,7 +141,10 @@ def _load_template(input_job_spec_path: str, new_job_name: str | None) -> tuple[
     # replaces the first job only!
     first_job_key = next(iter(jobs))
     if not isinstance(jobs[first_job_key], dict):
-        raise ValueError(f"Job {first_job_key!r} in {input_job_spec_path} is not a mapping, so it has no tasks.")
+        # ValueError, not TypeError: `main` reports ValueError as a clean error and lets a TypeError escape.
+        raise ValueError(  # noqa: TRY004
+            f"Job {first_job_key!r} in {input_job_spec_path} is not a mapping, so it has no tasks."
+        )
 
     if new_job_name and new_job_name != first_job_key:
         if new_job_name in jobs:

@@ -16,7 +16,8 @@ import yaml
 from databricks_dbt_factory.dbt_factory import DbtFactory
 from databricks_dbt_factory.dbt_task import DbtTaskOptions
 from databricks_dbt_factory.job_spec import replace_tasks_in_job_spec
-from databricks_dbt_factory.task_factory import DbtDependencyResolver, TestTaskFactory as DbtTestTaskFactory
+from databricks_dbt_factory.task_factory import DbtDependencyResolver
+from databricks_dbt_factory.task_factory import TestTaskFactory as DbtTestTaskFactory
 from databricks_dbt_factory.utils import read_dbt_manifest
 
 BASE_PATH = str(Path(__file__).resolve().parent)
@@ -219,10 +220,14 @@ def test_bundled_test_groups_exact_selectors_by_mode_after_user_dbt_options():
     )
 
     assert task.commands == [
-        "dbt test --select fqn:pkg.not_null_orders_id --select fqn:pkg.unique_orders_id "
-        "--target dev --indirect-selection eager --indirect-selection empty",
-        "dbt test --select fqn:pkg.orders,resource_type:model,fqn:pkg.check_orders "
-        "--target dev --indirect-selection eager --indirect-selection cautious",
+        (
+            "dbt test --select fqn:pkg.not_null_orders_id --select fqn:pkg.unique_orders_id "
+            "--target dev --indirect-selection eager --indirect-selection empty"
+        ),
+        (
+            "dbt test --select fqn:pkg.orders,resource_type:model,fqn:pkg.check_orders "
+            "--target dev --indirect-selection eager --indirect-selection cautious"
+        ),
     ]
 
 
@@ -614,8 +619,10 @@ def test_bundled_task_factory_assembles_commands(dbt_factory_bundled):
     )
     assert task.task_key == "customers_test"
     assert task.commands == [
-        "dbt test --select fqn:pkg.not_null_customers_id --select fqn:pkg.unique_customers_id "
-        "--target dev --indirect-selection empty"
+        (
+            "dbt test --select fqn:pkg.not_null_customers_id --select fqn:pkg.unique_customers_id "
+            "--target dev --indirect-selection empty"
+        )
     ]
     assert task.depends_on == ["customers_model"]
 
@@ -2007,7 +2014,7 @@ def test_gating_test_deps_are_ordered_deterministically_across_processes():
 
     orderings = set()
     for seed in range(8):
-        result = subprocess.run(  # noqa: S603
+        result = subprocess.run(
             [sys.executable, "-c", script],
             capture_output=True,
             text=True,
@@ -2110,8 +2117,10 @@ def test_long_generic_test_name_with_hashed_file_name_has_no_file_term(dbt_facto
     commands = [t["dbt_task"]["commands"][0] for t in tasks if t["task_key"].endswith("_test")]
 
     assert commands == [
-        f"dbt test --select fqn:pkg.{long_name},package:pkg,resource_type:test,test_name:expression_is_true"
-        " --target dev --indirect-selection empty"
+        (
+            f"dbt test --select fqn:pkg.{long_name},package:pkg,resource_type:test,test_name:expression_is_true"
+            " --target dev --indirect-selection empty"
+        )
     ]
 
 
@@ -2122,6 +2131,8 @@ def test_singular_test_keeps_its_file_term(dbt_factory):
     commands = [t["dbt_task"]["commands"][0] for t in dbt_factory.create_tasks({"nodes": nodes})]
 
     assert commands == [
-        "dbt test --select fqn:pkg.assert_positive,package:pkg,file:assert_positive.sql,resource_type:test"
-        " --target dev --indirect-selection empty"
+        (
+            "dbt test --select fqn:pkg.assert_positive,package:pkg,file:assert_positive.sql,resource_type:test"
+            " --target dev --indirect-selection empty"
+        )
     ]

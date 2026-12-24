@@ -87,7 +87,7 @@ def _neutralize_unsupported_regex(node):
 def bundle_validator() -> jsonschema.protocols.Validator:
     """Generate the DAB JSON schema via the Databricks CLI and build a validator."""
     cli = require_databricks_cli()
-    result = subprocess.run(  # noqa: S603
+    result = subprocess.run(
         [cli, "bundle", "schema"],
         capture_output=True,
         text=True,

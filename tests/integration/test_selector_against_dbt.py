@@ -110,7 +110,7 @@ def _select_args(select: str | tuple[str, ...]) -> list[str]:
     return [argument for selector in selectors for argument in ("--select", selector)]
 
 
-@functools.lru_cache(maxsize=None)
+@functools.cache
 def _selected_ids(
     root: Path,
     select: str | tuple[str, ...],
@@ -139,7 +139,7 @@ def _selected_ids(
     return tuple(sorted(str(unique_id) for unique_id in result.result))
 
 
-@functools.lru_cache(maxsize=None)
+@functools.cache
 def _selected_unique_ids(
     root: Path, select: str | tuple[str, ...], resource_type: str | None, indirect_selection: str | None = None
 ) -> tuple[str, ...]:
@@ -2291,9 +2291,9 @@ def _cross_referencing_versioned_project(tmp_path, first: str = "alpha", second:
         tmp_path,
         {
             f"{first}_v1.sql": MODEL_SQL,
-            f"{first}_v2.sql": "select * from {{ ref('%s', v=1) }}\n" % second,
+            f"{first}_v2.sql": f"select * from {{{{ ref('{second}', v=1) }}}}\n",
             f"{second}_v1.sql": MODEL_SQL,
-            f"{second}_v2.sql": "select * from {{ ref('%s', v=1) }}\n" % first,
+            f"{second}_v2.sql": f"select * from {{{{ ref('{first}', v=1) }}}}\n",
         },
         schema_yml=(
             "models:\n"
@@ -2462,8 +2462,8 @@ def _random_gating_project(rng: random.Random) -> tuple[dict[str, str], str]:
                 return MODEL_SQL
             target, target_versioned = rng.choice(emitted)
             if target_versioned:
-                return "select * from {{ ref('%s', v=1) }}\n" % target
-            return "select * from {{ ref('%s') }}\n" % target
+                return f"select * from {{{{ ref('{target}', v=1) }}}}\n"
+            return f"select * from {{{{ ref('{target}') }}}}\n"
 
         if name in versioned:
             files[f"{name}_v1.sql"] = ref_to_earlier()
@@ -2842,7 +2842,7 @@ select current_timestamp() as event_ts
             {"orders.sql": MODEL_SQL, "events.sql": MICROBATCH_SQL},
             None,
             lambda manifest: manifest.nodes["model.probe.events"].config.begin,
-            datetime.datetime(2026, 1, 1),
+            datetime.datetime(2026, 1, 1),  # noqa: DTZ001
             id="microbatch-begin",
         ),
     ],
@@ -2887,7 +2887,9 @@ def test_shipped_runner_parses_instead_of_injecting_without_dbts_msgpack_decoder
     assert "[dbt-factory] manifest injection unavailable, falling back to dbt parse:" in capsys.readouterr().out
 
 
-def test_shipped_runner_authenticates_dbt_from_the_workspace_client(tmp_path, monkeypatch):
+def test_shipped_runner_authenticates_dbt_from_the_workspace_client(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """
     The runner captures the WorkspaceClient's token and host into `DBT_ACCESS_TOKEN`/`DBT_HOST`.
 

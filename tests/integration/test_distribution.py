@@ -8,7 +8,6 @@ import textwrap
 import zipfile
 from pathlib import Path
 
-
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 PACKAGE_SOURCE = REPOSITORY_ROOT / "src" / "databricks_dbt_factory"
 
@@ -16,7 +15,7 @@ PACKAGE_SOURCE = REPOSITORY_ROOT / "src" / "databricks_dbt_factory"
 def _run_uv_build(kind: str, output: Path, *, cwd: Path) -> None:
     uv_bin = shutil.which("uv")
     assert uv_bin is not None, "uv is required because the release workflow builds artifacts with `uv build`"
-    result = subprocess.run(  # noqa: S603
+    result = subprocess.run(
         [uv_bin, "build", f"--{kind}", "--out-dir", str(output)],
         cwd=cwd,
         capture_output=True,
@@ -88,7 +87,7 @@ def _assert_wheel_executes_in_isolation(wheel: Path, tmp_path: Path) -> None:
         entry_point.load()()
         """
     )
-    result = subprocess.run(  # noqa: S603
+    result = subprocess.run(
         [sys.executable, "-I", "-c", script, str(wheel)],
         cwd=tmp_path,
         capture_output=True,

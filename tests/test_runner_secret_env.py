@@ -63,7 +63,7 @@ def _run_runner(monkeypatch, tmp_path, widgets, secrets, dbt_success=True):
     monkeypatch.chdir(tmp_path)
     dbutils = types.SimpleNamespace(widgets=_Widgets(widgets), secrets=secrets)
     try:
-        exec(compile(RUNNER_SOURCE, "run_dbt_command.py", "exec"), {"dbutils": dbutils})  # pylint: disable=exec-used
+        exec(compile(RUNNER_SOURCE, "run_dbt_command.py", "exec"), {"dbutils": dbutils})  # pylint: disable=exec-used  # noqa: S102
     finally:
         seen["env_after"] = dict(os.environ)
     return seen

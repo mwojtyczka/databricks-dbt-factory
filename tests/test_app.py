@@ -6,8 +6,9 @@ import re
 import shlex
 import stat
 from dataclasses import FrozenInstanceError
-from tempfile import NamedTemporaryFile
 from pathlib import Path
+from tempfile import NamedTemporaryFile
+
 import pytest
 import yaml
 
@@ -75,7 +76,7 @@ def test_prepare_runner_notebook_uses_full_content_digest(
     assert artifact.at_project_root is at_project_root
     assert not artifact.destination.exists()
     with pytest.raises(FrozenInstanceError):
-        setattr(artifact, "notebook_path", "changed.py")
+        artifact.notebook_path = "changed.py"
 
 
 def test_main_dbt_task_type(monkeypatch):

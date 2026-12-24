@@ -6,9 +6,10 @@ from databricks_dbt_factory.task_factory import (
     ModelTaskFactory,
     SeedTaskFactory,
     SnapshotTaskFactory,
+)
+from databricks_dbt_factory.task_factory import (
     TestTaskFactory as DbtTestTaskFactory,
 )
-
 
 FACTORY_TYPES = (ModelTaskFactory, SnapshotTaskFactory, SeedTaskFactory, DbtTestTaskFactory)
 

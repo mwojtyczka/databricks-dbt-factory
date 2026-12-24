@@ -50,7 +50,7 @@ def _nodes_selected(command: str) -> list[str]:
 
 
 @pytest.mark.parametrize("bundle_tests", [False, True], ids=["per-test", "bundled"])
-def test_every_generated_selector_selects_exactly_one_node(bundle_tests):
+def test_every_generated_selector_selects_exactly_one_node(bundle_tests: bool) -> None:
     manifest = json.loads((Path(str(PROJECT_DIR)) / "target" / "manifest.json").read_text(encoding="utf-8"))
 
     commands: list[tuple[str, str]] = []

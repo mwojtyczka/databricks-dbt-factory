@@ -1,12 +1,13 @@
 import pytest
+
 from databricks_dbt_factory.dbt_factory import DbtFactory
 from databricks_dbt_factory.dbt_task import DbtTaskOptions
 from databricks_dbt_factory.task_factory import (
-    ModelTaskFactory,
-    SnapshotTaskFactory,
-    SeedTaskFactory,
-    TestTaskFactory,
     DbtDependencyResolver,
+    ModelTaskFactory,
+    SeedTaskFactory,
+    SnapshotTaskFactory,
+    TestTaskFactory,
 )
 
 
